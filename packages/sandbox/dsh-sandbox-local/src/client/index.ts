@@ -10,7 +10,10 @@ import { en, zh, type SandboxFieldLocaleKey } from "./locales.ts";
 export const SANDBOX_NS = "sandbox-local";
 
 // 这一行里需要中文文案的字段。
-const FIELDS = ["access"] as const;
+const FIELDS = [
+  ["access", "accessHint"],
+  ["ipc", "ipcHint"],
+] as const;
 
 // 本页字典的命名空间。
 export const NS = "settings.sandbox-local";
@@ -25,7 +28,6 @@ declare module "@deepseek-ai/dsh-client-ui-slots" {
 // 需要的服务：槽位（字段槽）与字典。
 export const inject = ["locale"];
 
-// 给 `access` 补文案。
 export function apply(ctx: Context): void {
   // 基础面（内联库）由 `@morlay/dsh-client-modules` 的 client 行统一装配；这里只注册本行的字段文案。
   const t = ctx.locale.bind(NS);
@@ -34,10 +36,10 @@ export function apply(ctx: Context): void {
   ctx.inject(["schemaFormHints"], (scope) =>
     scope.effect(() => {
       const hints = scope.schemaFormHints;
-      const offs = FIELDS.map((key) =>
+      const offs = FIELDS.map(([key, hintKey]) =>
         hints.describe(SANDBOX_NS, [key], () => ({
           label: t(key),
-          hint: t("accessHint"),
+          hint: t(hintKey),
         })),
       );
       return () => {

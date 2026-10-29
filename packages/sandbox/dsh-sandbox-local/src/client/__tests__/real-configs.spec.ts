@@ -117,6 +117,7 @@ describe("真配置排出的行", () => {
     const add = addableAtLine(lines, "");
     expect(add?.kind).toBe("prop");
     expect(add?.kind === "prop" ? add.options.map((option) => option.key) : []).toEqual([
+      "ipc",
       "runnerCommand",
       "runnerFailureSignatures",
       "probeTimeoutMs",

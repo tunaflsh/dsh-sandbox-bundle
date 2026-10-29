@@ -2,9 +2,11 @@ import type { Volatile } from "@deepseek-ai/cosmokit";
 import z from "@deepseek-ai/schemastery";
 import type { Config as UpstreamFsConfig } from "@deepseek-ai/dsh-fs-local";
 import type { Config as UpstreamSandboxConfig } from "@deepseek-ai/dsh-sandbox-local";
+import { DEFAULT_IPC_SERVICES } from "./ipc.ts";
 
 export interface Config extends UpstreamSandboxConfig, UpstreamFsConfig {
   access?: string | string[];
+  ipc?: string | string[];
 }
 
 // schema 解析之后的形状：`access` 是 volatile 稳定引用（读它要过 `.get()`）；其余字段也是 volatile，
@@ -13,6 +15,7 @@ export interface Config extends UpstreamSandboxConfig, UpstreamFsConfig {
 export interface ResolvedConfig extends Omit<
   Config,
   | "access"
+  | "ipc"
   | "runnerCommand"
   | "runnerFailureSignatures"
   | "probeTimeoutMs"
@@ -20,6 +23,7 @@ export interface ResolvedConfig extends Omit<
   | "diffBasisMaxBytes"
 > {
   readonly access: Volatile<string | string[]>;
+  readonly ipc: Volatile<string | string[]>;
   readonly runnerCommand: Volatile<readonly string[]>;
   readonly runnerFailureSignatures: Volatile<readonly string[]>;
   readonly probeTimeoutMs: Volatile<number>;
@@ -45,6 +49,22 @@ export const Config: z<Config, ResolvedConfig> = z.object({
           "`r- <path>` makes it read-only, `-- <path>` denies it; env templates and globs work " +
           "(`rw` entries must name a concrete path). " +
           "Edits take effect on the next rule compile without remounting the row.",
+      }),
+    )
+    .volatile(),
+  ipc: z
+    .union([z.array(z.string()), z.string()])
+    .default([...DEFAULT_IPC_SERVICES])
+    .description(
+      localized({
+        zh:
+          "要隐藏的本地 IPC 端点：命名组（gpg/ssh/session-bus/docker/podman/containerd/libvirt），" +
+          "也可写绝对路径（支持 `{{ env.NAME }}` 模板）；目录用 tmpfs，其余绑 `/dev/null`。仅 bwrap 生效，其他 runner 告警。改完当场生效。",
+        en:
+          "Local IPC endpoints: a named group " +
+          "(gpg/ssh/session-bus/docker/podman/containerd/libvirt), or an absolute path " +
+          "(with `{{ env.NAME }}` templates); directories use tmpfs, other targets bind `/dev/null`. " +
+          "bwrap only; other runners warn. Edits apply immediately.",
       }),
     )
     .volatile(),

@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { DIALECT_CAPABILITIES, dialectOf, extendConfinedArgv } from "../dialects.ts";
+import {
+  DIALECT_CAPABILITIES,
+  dialectOf,
+  extendConfinedArgv,
+  insertBeforeSeparator,
+} from "../dialects.ts";
 import { compileRules, ruleSourceOf } from "../rules.ts";
 
 const WORKSPACE = "/ws";
@@ -68,6 +73,42 @@ describe("dialectOf", () => {
     expect(dialectOf(LANDLOCK_ARGV)).toBe("landlock");
     expect(dialectOf(WINDOWS_ARGV)).toBe("windows-acl");
     expect(dialectOf(["/custom/runner", "true"])).toBeUndefined();
+  });
+
+  it("bwrap 用绝对路径书写时仍按程序名识别", () => {
+    expect(dialectOf(["/usr/bin/bwrap", "--ro-bind", "/", "/", "--", "true"])).toBe("bwrap");
+  });
+});
+
+describe("insertBeforeSeparator", () => {
+  it("追加项落在 -- 之前，命令原样保留", () => {
+    expect(
+      insertBeforeSeparator(
+        ["bwrap", "--ro-bind", "/", "/", "--", "bash", "-c", "echo hi"],
+        ["--tmpfs", "/run/agent"],
+      ),
+    ).toEqual([
+      "bwrap",
+      "--ro-bind",
+      "/",
+      "/",
+      "--tmpfs",
+      "/run/agent",
+      "--",
+      "bash",
+      "-c",
+      "echo hi",
+    ]);
+  });
+
+  it("空追加项返回副本，没有分隔符也不会被误判", () => {
+    const argv = ["bwrap", "--", "true"];
+    const copied = insertBeforeSeparator(argv, []);
+    expect(copied).toEqual(argv);
+    expect(copied).not.toBe(argv);
+    expect(() => insertBeforeSeparator(["bwrap", "true"], ["--tmpfs", "/run/agent"])).toThrow(
+      /no `--` separator/u,
+    );
   });
 });
 

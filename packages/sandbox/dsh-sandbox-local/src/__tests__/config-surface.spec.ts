@@ -1,10 +1,11 @@
-// 这一行在设置页上的字段面：`access` 可改（改完规则当场重算），其余五个是装配事实、页面上只读可见。
+// 这一行在设置页上的字段面：`access` / `ipc` 可改（改完规则当场重算），其余五个是装配事实、页面上只读可见。
 // 盯的接缝是 schema 的 meta 事实：`volatile`（host 的 `volatileForm` 据此投影）与 `disabled`（页面据此只读）。
 
 import z from "@deepseek-ai/schemastery";
 import { describe, expect, it } from "vitest";
 import { volatileForm } from "../../../../../vendor/deepseek-harness/packages/settings/settings/src/schema.ts";
 import { Config, upstreamConfigOf } from "../config.ts";
+import { DEFAULT_IPC_SERVICES } from "../ipc.ts";
 
 // 装配事实：页面上只读可见的那五个。
 const FACTS = [
@@ -31,19 +32,25 @@ function form(): Record<string, Node> {
 }
 
 describe("设置页上的字段面", () => {
-  it("六个字段都在表单里（装配事实不会因为只读而消失）", () => {
-    expect(Object.keys(form())).toEqual(["access", ...FACTS]);
+  it("七个字段都在表单里（装配事实不会因为只读而消失）", () => {
+    expect(Object.keys(form())).toEqual(["access", "ipc", ...FACTS]);
   });
 
-  it("六个字段都是 volatile（host 据此投影到设置页）", () => {
+  it("七个字段都是 volatile（host 据此投影到设置页）", () => {
     const dict = dictOf(Config);
     for (const key of Object.keys(dict)) expect(dict[key]?.meta?.volatile, key).toBe(true);
   });
 
-  it("access 可改，其余五个只读", () => {
+  it("access 与 ipc 可改，其余五个只读", () => {
     const dict = form();
     expect(dict["access"]?.meta?.disabled).toBeUndefined();
+    expect(dict["ipc"]?.meta?.disabled).toBeUndefined();
     for (const key of FACTS) expect(dict[key]?.meta?.disabled, key).toBe(true);
+  });
+
+  it("ipc 的 schema 默认是六组", () => {
+    const resolved = Config({}) as unknown as { ipc: { get: () => readonly string[] } };
+    expect(resolved.ipc.get()).toEqual([...DEFAULT_IPC_SERVICES]);
   });
 
   it("给上游基类的是解包后的值，不是引用", () => {

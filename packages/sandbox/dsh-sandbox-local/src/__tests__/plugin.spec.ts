@@ -81,6 +81,7 @@ describe("deny 规则", () => {
     const volatile = <T>(value: T): { get: () => T } => ({ get: () => value });
     plugin.apply(ctx, {
       access: { get: () => entries },
+      ipc: volatile([]),
       cwd: volatile(workspace),
       runnerCommand: volatile([]),
       runnerFailureSignatures: volatile([]),
@@ -224,5 +225,119 @@ describe("降级告警", () => {
     expect(text).toContain("cannot be fully enforced");
     expect(text).toContain('"--" degrades to write-only');
     expect(text).not.toMatch(/\b(true|false)\b/u);
+  });
+
+  it("非 Linux：默认六组不告警，显式改集合才告警", async () => {
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
+    const mountAndWarn = async (config: Record<string, unknown>) => {
+      const ctx = new Context();
+      contexts.push(ctx);
+      ctx.provide("sandboxPolicy", {
+        defaultMode: "workspace-write",
+        workspaceRoot: workspace,
+        resolve: (): SandboxExecutionPolicy => ({
+          mode: "workspace-write",
+          workspaceRoot: workspace,
+        }),
+        overrideOf: () => undefined,
+      } as never);
+      const warn = vi.spyOn(ctx.logger, "warn").mockImplementation(() => undefined);
+      await ctx.plugin(plugin, { cwd: workspace, ...config });
+      return warn.mock.calls.map((call) => String(call[0])).join("\n");
+    };
+
+    try {
+      expect(await mountAndWarn({})).not.toContain("ipc masks");
+      expect(await mountAndWarn({ ipc: ["session-bus"] })).toContain("ipc masks");
+    } finally {
+      platform.mockRestore();
+    }
+  });
+});
+
+describe("本地 IPC 掩蔽", () => {
+  const ENV_KEYS = ["XDG_RUNTIME_DIR", "SSH_AUTH_SOCK", "GNUPGHOME", "HOME"] as const;
+
+  function saveEnv(): Partial<Record<(typeof ENV_KEYS)[number], string>> {
+    return Object.fromEntries(
+      ENV_KEYS.flatMap((key) => (process.env[key] === undefined ? [] : [[key, process.env[key]]])),
+    );
+  }
+
+  function restoreEnv(saved: Partial<Record<(typeof ENV_KEYS)[number], string>>): void {
+    for (const key of ENV_KEYS) {
+      const value = saved[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+
+  it("bwrap 下把目录 tmpfs 与 socket /dev/null 挂在 -- 之前", async () => {
+    const runtime = join(root, "runtime");
+    const gnupghome = join(root, "gnupghome");
+    await mkdir(join(runtime, "gnupg"), { recursive: true });
+    await mkdir(gnupghome, { recursive: true });
+    const sshSocket = join(runtime, "ssh-agent.socket");
+    await writeFile(sshSocket, "");
+    const saved = saveEnv();
+    process.env.XDG_RUNTIME_DIR = runtime;
+    process.env.SSH_AUTH_SOCK = sshSocket;
+    process.env.GNUPGHOME = gnupghome;
+    delete process.env.HOME;
+    try {
+      const ctx = await mount({ ipc: ["gpg", "ssh"] });
+      const provider = ctx.sandbox as ConfigurableSandboxProvider;
+      provider.internals = { chain: ["bwrap"], probeBwrap: () => true };
+      const confined = await provider.confine(["bash", "-c", "echo hi"], {
+        mode: "read-only",
+        workspaceRoot: workspace,
+      });
+      const separator = confined.argv.indexOf("--");
+      expect(confined.argv.slice(separator - 7, separator)).toEqual([
+        "--tmpfs",
+        join(runtime, "gnupg"),
+        "--remount-ro",
+        join(runtime, "gnupg"),
+        "--ro-bind",
+        "/dev/null",
+        sshSocket,
+      ]);
+      expect(confined.argv.slice(separator)).toEqual(["--", "bash", "-c", "echo hi"]);
+    } finally {
+      restoreEnv(saved);
+    }
+  });
+
+  it("非 bwrap runner 上不静默失效：首个 confine 打一次降级告警", async () => {
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    const saved = saveEnv();
+    process.env.XDG_RUNTIME_DIR = join(root, "runtime");
+    delete process.env.SSH_AUTH_SOCK;
+    delete process.env.HOME;
+    process.env.GNUPGHOME = join(root, "gnupghome");
+    try {
+      const ctx = await mount({ ipc: ["gpg"] });
+      const provider = ctx.sandbox as ConfigurableSandboxProvider;
+      provider.internals = {
+        chain: ["landlock"],
+        probeLandlock: () => "full",
+        landlockLauncher: "/launcher",
+      };
+      const warn = vi.spyOn(ctx.logger, "warn").mockImplementation(() => undefined);
+      await provider.confine(["bash", "-c", "true"], {
+        mode: "read-only",
+        workspaceRoot: workspace,
+      });
+      await provider.confine(["bash", "-c", "true"], {
+        mode: "read-only",
+        workspaceRoot: workspace,
+      });
+      const text = warn.mock.calls.map((call) => String(call[0])).join("\n");
+      expect(text).toContain("ipc masks require the bwrap runner");
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      restoreEnv(saved);
+      platform.mockRestore();
+    }
   });
 });

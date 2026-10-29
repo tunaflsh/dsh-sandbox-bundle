@@ -1,6 +1,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 import type { ResolvedConfig } from "./config.ts";
 import { ConfigurableFileSystem } from "./fs.ts";
+import { DEFAULT_IPC_SERVICES, ipcMaskOf, isEmptyIpcMask, type IpcMaskSource } from "./ipc.ts";
 import { installRuntimeContexts } from "./policy.ts";
 import { ruleSourceOf, type RuleSource } from "./rules.ts";
 import { ConfigurableSandboxProvider } from "./sandbox.ts";
@@ -34,9 +35,27 @@ function warnAboutDegradedRules(ctx: Context, rules: RuleSource): void {
   }
 }
 
+function isDefaultIpc(mask: IpcMaskSource): boolean {
+  return (
+    mask.paths.length === 0 &&
+    mask.services.length === DEFAULT_IPC_SERVICES.length &&
+    DEFAULT_IPC_SERVICES.every((service) => mask.services.includes(service))
+  );
+}
+
+function warnAboutDegradedIpc(ctx: Context, mask: IpcMaskSource): void {
+  if (isEmptyIpcMask(mask) || process.platform === "linux" || isDefaultIpc(mask)) return;
+  ctx.logger.warn(
+    `sandbox-local: ipc masks are enforced only by the bwrap runner on Linux; ` +
+      `on ${process.platform} the configured endpoints stay reachable from confined subprocesses`,
+  );
+}
+
 export function apply(ctx: Context, config: ResolvedConfig): void {
   const rules = ruleSourceOf(config.access.get(), process.env);
+  const ipc = ipcMaskOf(config.ipc.get(), process.env);
   warnAboutDegradedRules(ctx, rules);
+  warnAboutDegradedIpc(ctx, ipc);
   new ConfigurableSandboxProvider(ctx, config);
   new ConfigurableFileSystem(ctx, config);
   // 替换了 ctx.sandbox / ctx.fs，`sandbox:policy` 那段运行时文本也要跟着换，`approval:policy` 换成中文

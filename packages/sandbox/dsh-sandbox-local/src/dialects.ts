@@ -1,3 +1,4 @@
+import { basename } from "node:path";
 import { isEmptyRules, type CompiledRules } from "./rules.ts";
 
 export type SandboxDialect = "seatbelt" | "bwrap" | "landlock" | "windows-acl";
@@ -33,10 +34,20 @@ export function dialectOf(argv: readonly string[]): SandboxDialect | undefined {
   const separator = argv.indexOf(SEPARATOR);
   const runner = separator === -1 ? argv : argv.slice(0, separator);
   if (runner.includes("-p")) return "seatbelt";
-  if (runner[0] === "bwrap") return "bwrap";
+  if (basename(runner[0] ?? "") === "bwrap") return "bwrap";
   if (runner.includes("--workspace")) return "windows-acl";
   if (runner.includes("--ro") || runner.includes("--rw")) return "landlock";
   return undefined;
+}
+
+/** Insert profile arguments before `--`; later mounts win in bwrap. */
+export function insertBeforeSeparator(
+  argv: readonly string[],
+  additions: readonly string[],
+): string[] {
+  if (additions.length === 0) return [...argv];
+  const index = separatorIndex(argv);
+  return [...argv.slice(0, index), ...additions, ...argv.slice(index)];
 }
 
 function sbplString(value: string): string {

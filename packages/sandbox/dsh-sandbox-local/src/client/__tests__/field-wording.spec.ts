@@ -58,6 +58,7 @@ describe("沙箱 的字段文案", () => {
     expect(b.dictionaries).toEqual(["settings.sandbox-local"]);
     expect(b.described.map((entry) => ({ ns: entry.ns, path: entry.path }))).toEqual([
       { ns: "sandbox-local", path: ["access"] },
+      { ns: "sandbox-local", path: ["ipc"] },
     ]);
   });
 
@@ -67,6 +68,7 @@ describe("沙箱 的字段文案", () => {
 
     expect(b.described.map((entry) => entry.read())).toEqual([
       { label: zh.access, hint: zh.accessHint },
+      { label: zh.ipc, hint: zh.ipcHint },
     ]);
   });
 

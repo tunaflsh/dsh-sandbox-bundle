@@ -82,6 +82,15 @@ describe("sandbox:policy 的文本", () => {
     expect(
       renderPolicyContext({ mode: "workspace-write", workspaceRoot: "/w" }, EMPTY_RULES),
     ).not.toContain("额外可写");
+    expect(renderPolicyContext({ mode: "read-only", workspaceRoot: "/w" }, EMPTY_RULES)).toContain(
+      "不是文件缺失",
+    );
+    expect(
+      renderPolicyContext({ mode: "workspace-write", workspaceRoot: "/w" }, EMPTY_RULES),
+    ).toContain("不是文件缺失");
+    expect(
+      renderPolicyContext({ mode: "danger-full-access", workspaceRoot: "/w" }, EMPTY_RULES),
+    ).not.toContain("不是文件缺失");
   });
 });
 

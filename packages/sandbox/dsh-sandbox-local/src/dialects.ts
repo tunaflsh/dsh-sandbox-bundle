@@ -1,3 +1,5 @@
+import { realpath, stat } from "node:fs/promises";
+import { sep } from "node:path";
 import { isEmptyRules, type CompiledRules } from "./rules.ts";
 
 export type SandboxDialect = "seatbelt" | "bwrap" | "landlock" | "windows-acl";
@@ -16,10 +18,15 @@ export interface DialectCapabilities {
 
 export const DIALECT_CAPABILITIES: Record<SandboxDialect, DialectCapabilities> = {
   seatbelt: { allowWrite: true, readOnly: true, denyReadWrite: true, denyWriteOnly: false },
-  bwrap: { allowWrite: true, readOnly: true, denyReadWrite: false, denyWriteOnly: true },
+  bwrap: { allowWrite: true, readOnly: true, denyReadWrite: true, denyWriteOnly: false },
   landlock: { allowWrite: true, readOnly: false, denyReadWrite: false, denyWriteOnly: false },
   "windows-acl": { allowWrite: false, readOnly: false, denyReadWrite: false, denyWriteOnly: false },
 };
+
+function isUnder(path: string, root: string): boolean {
+  if (path === root) return true;
+  return path.startsWith(root.endsWith(sep) ? root : `${root}${sep}`);
+}
 
 function separatorIndex(argv: readonly string[]): number {
   const index = argv.indexOf(SEPARATOR);
@@ -75,13 +82,43 @@ function extendSeatbelt(argv: readonly string[], rules: CompiledRules): string[]
   return [...argv.slice(0, index + 1), extended, ...argv.slice(index + 2)];
 }
 
-function extendBwrap(argv: readonly string[], rules: CompiledRules): string[] {
+async function extendBwrap(argv: readonly string[], rules: CompiledRules): Promise<string[]> {
   const separator = separatorIndex(argv);
   const additions: string[] = [];
   for (const root of rules.allowRoots) additions.push("--bind-try", root, root);
-  for (const path of [...rules.readOnlySubtrees, ...rules.denySubtrees]) {
-    additions.push("--ro-bind-try", path, path);
+  for (const path of rules.readOnlySubtrees) additions.push("--ro-bind-try", path, path);
+
+  const directories: string[] = [];
+  const others: string[] = [];
+  for (const path of rules.denySubtrees) {
+    let canonical: string;
+    try {
+      canonical = await realpath(path);
+    } catch {
+      continue;
+    }
+    try {
+      if ((await stat(canonical)).isDirectory()) directories.push(canonical);
+      else others.push(canonical);
+    } catch {
+      continue;
+    }
   }
+
+  const outermost = directories.filter(
+    (path) => !directories.some((other) => other !== path && isUnder(path, other)),
+  );
+  for (const directory of outermost.sort(
+    (left, right) => left.length - right.length || left.localeCompare(right),
+  )) {
+    additions.push("--tmpfs", directory, "--remount-ro", directory);
+  }
+  for (const path of others
+    .filter((other) => !outermost.some((directory) => isUnder(other, directory)))
+    .sort((left, right) => left.localeCompare(right))) {
+    additions.push("--ro-bind", "/dev/null", path);
+  }
+
   return [...argv.slice(0, separator), ...additions, ...argv.slice(separator)];
 }
 
@@ -91,7 +128,10 @@ function extendLandlock(argv: readonly string[], rules: CompiledRules): string[]
   return [...argv.slice(0, separator), ...additions, ...argv.slice(separator)];
 }
 
-export function extendConfinedArgv(argv: readonly string[], rules: CompiledRules): string[] {
+export async function extendConfinedArgv(
+  argv: readonly string[],
+  rules: CompiledRules,
+): Promise<string[]> {
   if (isEmptyRules(rules)) return [...argv];
   const dialect = dialectOf(argv);
   if (dialect === undefined) {

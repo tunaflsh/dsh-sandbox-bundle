@@ -37,7 +37,7 @@ export class ConfigurableSandboxProvider extends LocalSandboxProvider {
     const rules = this.rulesFor(policy.workspaceRoot);
     const effective = policy.mode === "workspace-write" ? rules : withoutAllowRoots(rules);
     if (isEmptyRules(effective)) return confined;
-    return { ...confined, argv: extendConfinedArgv(confined.argv, effective) };
+    return { ...confined, argv: await extendConfinedArgv(confined.argv, effective) };
   }
 
   // 编译结果按「工作区 + 当前 access」缓存：access 是页面可改的引用，改了就是另一份规则。

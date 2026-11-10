@@ -17,6 +17,7 @@
     "locale/*.json",
     "dist",
     "src",
+    "docs",
     "!**/__tests__"
   ],
   "type": "module",

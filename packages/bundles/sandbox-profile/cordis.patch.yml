@@ -6,14 +6,3 @@
 - insert:
     - id: sandbox-local
       name: "@morlay/dsh-sandbox-local"
-- id: sandbox-local
-  config:
-    access: |-
-      rw /tmp
-      rw {{ env.HOME }}/.agent-browser
-      rw {{ env.XDG_CACHE_HOME }}
-      rw {{ env.XDG_STATE_HOME }}
-      rw {{ env.XDG_DATA_HOME }}
-      r- {{ env.XDG_CONFIG_HOME }}
-      -- mise.*.toml
-      -- **/*.pem

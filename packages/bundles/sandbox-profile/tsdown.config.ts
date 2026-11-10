@@ -5,22 +5,8 @@ import { sandboxRows } from "@morlay/dsh-sandbox-local/rows";
 
 const ROWS: readonly unknown[] = [
   // 基础面（`@morlay/dsh-client-ui-primitives`）随用到它的 client 行内联，不再单独插行。
+  // 只装配行；`access` / `ipc` 的值由部署侧的 profile patch 按 id 配置，本 bundle 不写默认值。
   ...sandboxRows(),
-  {
-    id: "sandbox-local",
-    config: {
-      access: [
-        "rw /tmp",
-        "rw {{ env.HOME }}/.agent-browser",
-        "rw {{ env.XDG_CACHE_HOME }}",
-        "rw {{ env.XDG_STATE_HOME }}",
-        "rw {{ env.XDG_DATA_HOME }}",
-        "r- {{ env.XDG_CONFIG_HOME }}",
-        "-- mise.*.toml",
-        "-- **/*.pem",
-      ].join("\n"),
-    },
-  },
 ];
 
 // patch 真源：生成物是包根那份 `cordis.patch.yml`，build 时由插件重写。

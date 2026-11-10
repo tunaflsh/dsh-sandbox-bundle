@@ -33,6 +33,11 @@ export function renderPolicyContext(policy: SandboxExecutionPolicy, rules: RuleS
     }
   })();
 
+  const hidden =
+    policy.mode === "danger-full-access"
+      ? ""
+      : " 部分宿主路径与本地 IPC 端点可能被沙箱隐藏（空目录、/dev/null 或拒绝）；这是策略，不是文件缺失，任务确需时按升级指引申请。";
+
   const extras: string[] = [];
   if (rules.allowWrite.length > 0) {
     extras.push(`额外可写：${rules.allowWrite.join("、")}。`);
@@ -43,7 +48,7 @@ export function renderPolicyContext(policy: SandboxExecutionPolicy, rules: RuleS
   if (rules.deny.length > 0) {
     extras.push(`拒绝（读写都拒）：${rules.deny.join("、")}。`);
   }
-  return extras.length === 0 ? base : `${base} ${extras.join("")}`;
+  return extras.length === 0 ? `${base}${hidden}` : `${base}${hidden} ${extras.join("")}`;
 }
 
 // `approval:policy` 的两段文本。`never` 是确定性拒绝，所以顺带告诉模型别去要沙箱升级。

@@ -12,8 +12,8 @@
 - id: sandbox-local
   config:
     access:
-      - "rw {{ env.HOME }}/.cache"
-      - "r- {{ env.HOME }}/.config"
+      - "rw {{ env.XDG_CACHE_HOME }}"
+      - "r- {{ env.XDG_CONFIG_HOME }}"
       - "-- mise.*.toml"
       - "-- **/*.pem"
 ```
@@ -48,6 +48,5 @@
 ## 装配
 
 行数据在本包的 `./rows` 出口（禁官方 `sandbox` / `fs-sandbox` 两行 + 插入本包一行）；采用它的部署 bundle 是
-[`@morlay/sandbox-profile`](../../bundles/sandbox-profile/README.md)——它只渲染这份 patch，不写 `access` / `ipc` 的
-默认值；规则由部署侧在 profile patch 里按 id 配置（`ipc` 未配置用本包六组默认）。部署侧只需把那个 bundle 列进
-`dsh.profile.bundles`。
+[`@morlay/sandbox-profile`](../../bundles/sandbox-profile/README.md)——它渲染出这份 patch，并在同一份 patch 里按 id
+给 `sandbox-local` 的 `access` 值；`ipc` 用本包默认。部署侧只需把那个 bundle 列进 `dsh.profile.bundles`。

@@ -4,7 +4,7 @@ import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 
 const ENV_TEMPLATE = /\{\{\s*env\.([A-Za-z_][A-Za-z0-9_]*)\s*\}\}/g;
 
-const ACCESS_LINE = /^(rw|r-|--)(?:\s+(.*))?$/u;
+const ACCESS_LINE = /^(rw|r-|--|dev)(?:\s+(.*))?$/u;
 
 const GLOB_META = /[*?[]/;
 
@@ -71,6 +71,8 @@ export interface RuleSource {
   readonly readOnly: readonly string[];
 
   readonly deny: readonly string[];
+
+  readonly devices: readonly string[];
 }
 
 export interface CompiledPattern {
@@ -89,6 +91,8 @@ export interface CompiledRules {
   readonly denySubtrees: readonly string[];
 
   readonly denyPatterns: readonly CompiledPattern[];
+
+  readonly devices: readonly string[];
 }
 
 export function isEmptyRules(rules: CompiledRules): boolean {
@@ -97,7 +101,8 @@ export function isEmptyRules(rules: CompiledRules): boolean {
     rules.readOnlySubtrees.length === 0 &&
     rules.readOnlyPatterns.length === 0 &&
     rules.denySubtrees.length === 0 &&
-    rules.denyPatterns.length === 0
+    rules.denyPatterns.length === 0 &&
+    rules.devices.length === 0
   );
 }
 
@@ -113,11 +118,12 @@ export function parseAccess(input: string | readonly string[] | undefined): Rule
   const allowWrite: string[] = [];
   const readOnly: string[] = [];
   const deny: string[] = [];
+  const devices: string[] = [];
   for (const line of lines) {
     const match = ACCESS_LINE.exec(line);
     if (match === null) {
       throw new Error(
-        `sandbox rules: access entry ${JSON.stringify(line)} must start with "rw " (write), "r- " (read-only) or "-- " (deny)`,
+        `sandbox rules: access entry ${JSON.stringify(line)} must start with "rw " (write), "r- " (read-only), "dev " (device) or "-- " (deny)`,
       );
     }
     const rule = (match[2] ?? "").trim();
@@ -126,9 +132,10 @@ export function parseAccess(input: string | readonly string[] | undefined): Rule
     }
     if (match[1] === "rw") allowWrite.push(rule);
     else if (match[1] === "r-") readOnly.push(rule);
+    else if (match[1] === "dev") devices.push(rule);
     else deny.push(rule);
   }
-  return { allowWrite, readOnly, deny };
+  return { allowWrite, readOnly, deny, devices };
 }
 
 export function ruleSourceOf(
@@ -150,6 +157,7 @@ export function ruleSourceOf(
     allowWrite: expand(parsed.allowWrite),
     readOnly: expand(parsed.readOnly),
     deny: expand(parsed.deny),
+    devices: expand(parsed.devices),
   };
 }
 
@@ -191,6 +199,7 @@ export function compileRules(source: RuleSource, workspaceRoot: string): Compile
     readOnlyPatterns: readOnly.patterns,
     denySubtrees: deny.subtrees,
     denyPatterns: deny.patterns,
+    devices: source.devices.map((value) => canonicalPath(absolutize(value, workspaceRoot))),
   };
 }
 

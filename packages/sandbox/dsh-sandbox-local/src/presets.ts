@@ -1,7 +1,7 @@
 // 按权限预设的配置（`presets.<名>.access`）：
 //
 // - 顶层 `access` 是**部署基线**；`presets.<名>.access` 按 **rule key**（展开后的路径/模式）覆盖基线里的同名条目
-//   （`rw` / `r-` / `--` 算同一个 key），没被提到的基线条目照旧继承——预设既能放开基线的拒绝，也能收紧
+//   （`rw` / `r-` / `--` / `dev` 算同一个 key），没被提到的基线条目照旧继承——预设既能放开基线的拒绝，也能收紧
 //   基线的授权。
 // - 有会话的入口（子进程 `confine` 与 `writeText` / `editText`）用**这个会话当前预设**的合成规则；
 //   当前预设读 `ctx.permissionPresets.current(session)`（`/permission <名>` 选中的那个，含自定义名）；子代理沿
@@ -108,7 +108,7 @@ export function sessionRuleSourceOf(
 /**
  * Identity of one access entry for override purposes: the expanded path/pattern text with duplicate and
  * trailing slashes removed. A preset that re-declares this key replaces the baseline entries with the
- * same key (whatever their kind — `--` / `r-` / `rw`).
+ * same key (whatever their kind — `--` / `r-` / `rw` / `dev`).
  */
 function ruleKey(value: string): string {
   const collapsed = value.trim().replace(/\/{2,}/gu, "/").replace(/^\.\//u, "");
@@ -124,6 +124,7 @@ function withoutKeys(source: RuleSource, keys: ReadonlySet<string>): RuleSource 
     allowWrite: keep(source.allowWrite),
     readOnly: keep(source.readOnly),
     deny: keep(source.deny),
+    devices: keep(source.devices),
   };
 }
 
@@ -168,13 +169,14 @@ export class AccessCatalog {
     const baseline = ruleSourceOf(layers.access, this.env);
     const extra = ruleSourceOf(entry.access, this.env);
     const overridden = new Set(
-      [...extra.allowWrite, ...extra.readOnly, ...extra.deny].map(ruleKey),
+      [...extra.allowWrite, ...extra.readOnly, ...extra.deny, ...extra.devices].map(ruleKey),
     );
     const kept = withoutKeys(baseline, overridden);
     return {
       allowWrite: unique([...kept.allowWrite, ...extra.allowWrite]),
       readOnly: unique([...kept.readOnly, ...extra.readOnly]),
       deny: unique([...kept.deny, ...extra.deny]),
+      devices: unique([...kept.devices, ...extra.devices]),
     };
   }
 
@@ -199,7 +201,7 @@ export class AccessCatalog {
     const extras = Object.values(layers.presets).flatMap(
       (entry) => ruleSourceOf(entry.access, this.env).deny,
     );
-    return { allowWrite: [], readOnly: [], deny: unique([...baseline.deny, ...extras]) };
+    return { allowWrite: [], readOnly: [], deny: unique([...baseline.deny, ...extras]), devices: [] };
   }
 }
 

@@ -87,6 +87,7 @@ async function extendBwrap(argv: readonly string[], rules: CompiledRules): Promi
   const additions: string[] = [];
   for (const root of rules.allowRoots) additions.push("--bind-try", root, root);
   for (const path of rules.readOnlySubtrees) additions.push("--ro-bind-try", path, path);
+  for (const path of rules.devices) additions.push("--dev-bind-try", path, path);
 
   const directories: string[] = [];
   const others: string[] = [];

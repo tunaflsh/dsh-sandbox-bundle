@@ -19,9 +19,9 @@ import {
 const OFFICIAL_SANDBOX_TEXT = "Current DSH file policy: workspace-write. …";
 const OFFICIAL_APPROVAL_TEXT = "Approval policy: ask. Operations that require approval …";
 
-const RULES = { allowWrite: ["/tmp"], readOnly: ["/ro"], deny: ["**/*.pem"] };
+const RULES = { allowWrite: ["/tmp"], readOnly: ["/ro"], deny: ["**/*.pem"], devices: [] };
 
-const EMPTY_RULES = { allowWrite: [], readOnly: [], deny: [] };
+const EMPTY_RULES = { allowWrite: [], readOnly: [], deny: [], devices: [] };
 
 const contexts: Context[] = [];
 afterEach(async () => {

@@ -44,7 +44,16 @@ describe("AccessCatalog：一个预设的生效规则", () => {
       allowWrite: ["/tmp", "/datasets"],
       readOnly: ["/config", "/models"],
       deny: ["**/*.pem", "/secrets"],
+      devices: [],
     });
+  });
+
+  it("设备条目也按 rule key 合并：基线 + 预设追加", () => {
+    const catalog = catalogOf({
+      access: ["dev /dev/dri"],
+      presets: { gpu: { access: ["dev /dev/nvidia0"] } },
+    });
+    expect(catalog.sourceFor("gpu").devices).toEqual(["/dev/dri", "/dev/nvidia0"]);
   });
 
   it("同一个路径在两层里都写：按首次出现去重，不改变声明顺序", () => {
@@ -89,6 +98,7 @@ describe("AccessCatalog：预设覆盖基线（同 rule key）", () => {
       allowWrite: ["/secrets"],
       readOnly: [],
       deny: [],
+      devices: [],
     });
     expect(catalog.sourceFor("other").deny).toEqual(["/secrets"]);
   });
@@ -102,6 +112,7 @@ describe("AccessCatalog：预设覆盖基线（同 rule key）", () => {
       allowWrite: ["/config"],
       readOnly: [],
       deny: [],
+      devices: [],
     });
   });
 
@@ -114,6 +125,7 @@ describe("AccessCatalog：预设覆盖基线（同 rule key）", () => {
       allowWrite: [],
       readOnly: [],
       deny: ["/cache"],
+      devices: [],
     });
     expect(catalog.sourceFor("open").allowWrite).toEqual(["/cache"]);
   });
@@ -184,6 +196,7 @@ describe("AccessCatalog：读入口的来源（没有会话）", () => {
       allowWrite: [],
       readOnly: [],
       deny: ["/secrets"],
+      devices: [],
     });
   });
 });

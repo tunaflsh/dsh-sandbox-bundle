@@ -13,6 +13,8 @@
     access:
       - "rw {{ env.XDG_CACHE_HOME }}"
       - "r- {{ env.XDG_CONFIG_HOME }}"
+      - "dev /dev/dri"
+      - "dev /dev/snd"
       - "-- mise.*.toml"
       - "-- **/*.pem"
 ```

@@ -110,6 +110,15 @@ describe("真配置排出的行", () => {
     expect(access?.kind === "field" ? access.field.value : undefined).toBe("rw:/tmp");
   });
 
+  it("presets 是按预设名开键的字典：加一条先敲预设名", () => {
+    const lines = linesOf(SandboxConfig, { access: [], presets: {} });
+    const presets = lineAt(lines, "presets");
+
+    expect(presets?.kind).toBe("open");
+    expect(presets?.kind === "open" ? presets.shape : undefined).toBe("object");
+    expect(addableAtLine(lines, "presets")?.kind).toBe("key");
+  });
+
   it("只出现值里有的字段：没配的声明字段不占行，而是成为这一层的添加候选", () => {
     const lines = linesOf(SandboxConfig, { access: [], cwd: "/tmp" });
 
@@ -117,6 +126,7 @@ describe("真配置排出的行", () => {
     const add = addableAtLine(lines, "");
     expect(add?.kind).toBe("prop");
     expect(add?.kind === "prop" ? add.options.map((option) => option.key) : []).toEqual([
+      "presets",
       "runnerCommand",
       "runnerFailureSignatures",
       "probeTimeoutMs",

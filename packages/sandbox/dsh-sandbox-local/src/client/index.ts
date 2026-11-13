@@ -9,8 +9,11 @@ import { en, zh, type SandboxFieldLocaleKey } from "./locales.ts";
 // 本包 host 行 id：行配置页读的就是这个命名空间。
 export const SANDBOX_NS = "sandbox-local";
 
-// 这一行里需要中文文案的字段。
-const FIELDS = ["access"] as const;
+// 这一行里需要中文文案的字段（各自的说明键）。
+const FIELDS = [
+  ["access", "accessHint"],
+  ["presets", "presetsHint"],
+] as const;
 
 // 本页字典的命名空间。
 export const NS = "settings.sandbox-local";
@@ -34,10 +37,10 @@ export function apply(ctx: Context): void {
   ctx.inject(["schemaFormHints"], (scope) =>
     scope.effect(() => {
       const hints = scope.schemaFormHints;
-      const offs = FIELDS.map((key) =>
+      const offs = FIELDS.map(([key, hint]) =>
         hints.describe(SANDBOX_NS, [key], () => ({
           label: t(key),
-          hint: t("accessHint"),
+          hint: t(hint),
         })),
       );
       return () => {

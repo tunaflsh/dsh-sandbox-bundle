@@ -21,7 +21,13 @@ export const SANDBOX_POLICY_CONTEXT = "sandbox:policy";
 export const APPROVAL_POLICY_CONTEXT = "approval:policy";
 
 // 策略文本：官方三种 mode 的中文语义 + 本部署追加的规则；返回给模型看的一段文本。
-export function renderPolicyContext(policy: SandboxExecutionPolicy, rules: RuleSource): string {
+// `universalDenies` 是**读入口**才生效的那部分（别的预设声明的 `--`，没有会话可判，所以对所有预设的读取都拒）；
+// 已经在本预设规则里的不重复列。
+export function renderPolicyContext(
+  policy: SandboxExecutionPolicy,
+  rules: RuleSource,
+  universalDenies: readonly string[] = [],
+): string {
   const base = ((): string => {
     switch (policy.mode) {
       case "read-only":
@@ -47,6 +53,10 @@ export function renderPolicyContext(policy: SandboxExecutionPolicy, rules: RuleS
   }
   if (rules.deny.length > 0) {
     extras.push(`拒绝（读写都拒）：${rules.deny.join("、")}。`);
+  }
+  const shared = universalDenies.filter((rule) => !rules.deny.includes(rule));
+  if (shared.length > 0) {
+    extras.push(`所有预设共同拒绝读取：${shared.join("、")}。`);
   }
   return extras.length === 0 ? `${base}${hidden}` : `${base}${hidden} ${extras.join("")}`;
 }
@@ -78,8 +88,9 @@ function effectiveApprovalPolicy(approval: ApprovalSource, session: Session): Ap
 // `ctx.get` 而不是 `ctx.systemPrompt`：本行没在 `inject` 里点名 systemPrompt，属性访问会被 cordis 拒绝。
 function registerPolicyContext(
   scope: Context,
-  rules: RuleSource,
+  rulesOf: (session: Session) => RuleSource,
   resolve: (session: Session) => SandboxExecutionPolicy,
+  universalDenies: () => readonly string[],
 ): void {
   const prompt = scope.get("systemPrompt");
   if (prompt === undefined) return;
@@ -88,7 +99,9 @@ function registerPolicyContext(
     order: prompt.getContextOrder("SANDBOX_POLICY"),
     text: (context) => {
       const session = context.agent?.session;
-      return session === undefined ? "" : renderPolicyContext(resolve(session), rules);
+      return session === undefined
+        ? ""
+        : renderPolicyContext(resolve(session), rulesOf(session), universalDenies());
     },
   });
 }
@@ -113,16 +126,18 @@ function registerApprovalContext(scope: Context): void {
 }
 
 // 每个 agent 注册一次，时机是它创建时——必须早于第一次装配（见文件头）。
+// `rulesOf` 按会话取规则（当前权限预设的基线 + 追加），`universalDenies` 是读入口才生效的共同拒绝。
 export function installRuntimeContexts(
   ctx: Context,
-  rules: RuleSource,
+  rulesOf: (session: Session) => RuleSource,
   resolve: (session: Session) => SandboxExecutionPolicy,
+  universalDenies: () => readonly string[] = () => [],
 ): void {
   const installed = new WeakSet<Agent>();
   const install = (agent: Agent): void => {
     if (installed.has(agent)) return;
     installed.add(agent);
-    registerPolicyContext(agent.ctx, rules, resolve);
+    registerPolicyContext(agent.ctx, rulesOf, resolve, universalDenies);
     registerApprovalContext(agent.ctx);
   };
   ctx.on("agent/created", ({ agent }) => {

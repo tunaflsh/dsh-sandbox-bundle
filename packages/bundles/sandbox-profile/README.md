@@ -10,7 +10,12 @@
 | 装什么                          | 数据从哪来                                                                      |
 | ------------------------------- | ------------------------------------------------------------------------------- |
 | 禁官方两行 + 插 `sandbox-local` | [`@morlay/dsh-sandbox-local/rows`](../../sandbox/dsh-sandbox-local/src/rows.ts) |
-| `sandbox-local` 的 `access` 值  | 本包的 `tsdown.config.ts`                                                       |
+| `sandbox-local` 的 `access` 基线值 | 本包的 `tsdown.config.ts`                                                    |
+
+按权限预设的追加规则（`sandbox-local.presets`）归**部署配置**（profile 的 `cordis.patch.yml`），本 bundle 不给值：
+预设名与选择由上游 `permission-presets` 行（id 是 `permission`，基线三档由上游 base 声明）的 `presets` 表决定，
+bundle 枚举一份只会与那里漂移。patch 的 `config` 是整键替换，加自定义预设时要把基线三档一起写出来；两层规则的
+语义见[能力包的 README](../../sandbox/dsh-sandbox-local/README.md)。
 
 基础面（`@morlay/dsh-client-ui-primitives`）随用到它的 client 行内联，本包不插这一行。
 

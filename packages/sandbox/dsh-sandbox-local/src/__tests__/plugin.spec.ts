@@ -3,7 +3,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Context } from "@deepseek-ai/cordis";
 import type { FsTarget } from "@deepseek-ai/dsh-fs";
-import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
+import type { SandboxExecutionPolicy, SandboxPolicy } from "@deepseek-ai/dsh-sandbox";
+import { SessionId } from "@deepseek-ai/dsh-session";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as plugin from "../index.ts";
 import type { ConfigurableSandboxProvider } from "../sandbox.ts";
@@ -23,7 +24,10 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
-async function mount(config: Record<string, unknown> = {}): Promise<Context> {
+async function mount(
+  config: Record<string, unknown> = {},
+  presetOf: Record<string, string> = {},
+): Promise<Context> {
   const ctx = new Context();
   contexts.push(ctx);
   ctx.provide("sandboxPolicy", {
@@ -31,6 +35,14 @@ async function mount(config: Record<string, unknown> = {}): Promise<Context> {
     workspaceRoot: workspace,
     resolve: (): SandboxExecutionPolicy => ({ mode: "workspace-write", workspaceRoot: workspace }),
     overrideOf: () => undefined,
+  } as never);
+  // 权限预设是可选服务：替身只实现本包读的两件——按 id 找会话、按会话取当前预设。
+  const live = new Map(
+    Object.entries(presetOf).map(([id, preset]) => [id, { id: SessionId(id), preset }]),
+  );
+  ctx.provide("sessions", { get: (id: SessionId) => live.get(id) } as never);
+  ctx.provide("permissionPresets", {
+    current: (session: { id: SessionId }) => live.get(session.id)?.preset ?? "custom",
   } as never);
   await ctx.plugin(plugin, { cwd: workspace, ...config });
   return ctx;
@@ -81,6 +93,7 @@ describe("deny 规则", () => {
     const volatile = <T>(value: T): { get: () => T } => ({ get: () => value });
     plugin.apply(ctx, {
       access: { get: () => entries },
+      presets: volatile({}),
       cwd: volatile(workspace),
       runnerCommand: volatile([]),
       runnerFailureSignatures: volatile([]),
@@ -199,6 +212,91 @@ describe("进程沙箱侧规则", () => {
     ).argv[2] as string;
     expect(profile).not.toContain("(deny file-read*");
     expect(profile).not.toContain('(allow file-write* (subpath "/cache"))');
+  });
+});
+
+describe("按权限预设的配置", () => {
+  const policyOf = (sessionId: string): SandboxPolicy => ({
+    mode: "workspace-write",
+    workspaceRoot: workspace,
+    sessionId: SessionId(sessionId),
+  });
+
+  it("写入口取会话当前 preset 的规则：gpu 的 rw 与 locked 的 -- 互不串台", async () => {
+    const extra = join(root, "extra");
+    await mkdir(extra, { recursive: true });
+    const ctx = await mount(
+      {
+        presets: {
+          gpu: { access: [`rw ${extra}`] },
+          locked: { access: [`-- ${extra}`] },
+        },
+      },
+      { "s-gpu": "gpu", "s-locked": "locked" },
+    );
+    const target = (name: string) =>
+      ({ targetKey: join(extra, name), displayPath: join(extra, name) }) as FsTarget;
+
+    await expect(
+      ctx.fs.writeText(target("a.txt"), "ok", undefined, undefined, policyOf("s-gpu")),
+    ).resolves.toBeDefined();
+    await expect(
+      ctx.fs.writeText(target("b.txt"), "no", undefined, undefined, policyOf("s-locked")),
+    ).rejects.toMatchObject({ code: "FS_SANDBOX_DENIED" });
+  });
+
+  it("读入口没有会话：预设附加的 -- 取并集，任一预设拒读就拒读", async () => {
+    await writeFile(join(workspace, "notes.md"), "hi");
+    await writeFile(join(workspace, "open.md"), "ok");
+    const ctx = await mount({
+      presets: { locked: { access: ["-- notes.md"] } },
+    });
+
+    // 基线没有这条拒绝：读入口照常解析，内容读取被预设附加的规则拒。
+    const denied = await ctx.fs.resolve("notes.md", { cwd: workspace });
+    await expect(ctx.fs.readText(denied)).rejects.toMatchObject({ code: "FS_SANDBOX_DENIED" });
+
+    const open = await ctx.fs.resolve("open.md", { cwd: workspace });
+    expect(await ctx.fs.readText(open)).toBe("ok");
+  });
+
+  it("进程沙箱按会话当前 preset 追加规则", async () => {
+    const ctx = await mount(
+      { presets: { gpu: { access: ["rw /datasets"] } } },
+      { "s-gpu": "gpu" },
+    );
+    const provider = ctx.sandbox as ConfigurableSandboxProvider;
+    provider.internals = { chain: ["seatbelt"], seatbeltExec: "/usr/bin/sandbox-exec" };
+
+    const gpu = await provider.confine(["bash", "-c", "echo hi"], policyOf("s-gpu"));
+    expect(gpu.argv[2]).toContain('(allow file-write* (subpath "/datasets"))');
+
+    const other = await provider.confine(["bash", "-c", "echo hi"], policyOf("s-other"));
+    expect(other.argv[2]).not.toContain("/datasets");
+  });
+
+  it("permission-presets 缺席（headless）时只吃部署基线，不因此失效", async () => {
+    await writeFile(join(workspace, "notes.md"), "hi");
+    const ctx = new Context();
+    contexts.push(ctx);
+    ctx.provide("sandboxPolicy", {
+      defaultMode: "workspace-write",
+      workspaceRoot: workspace,
+      resolve: (): SandboxExecutionPolicy => ({
+        mode: "workspace-write",
+        workspaceRoot: workspace,
+      }),
+      overrideOf: () => undefined,
+    } as never);
+    await ctx.plugin(plugin, {
+      cwd: workspace,
+      access: ["-- notes.md"],
+      presets: { gpu: { access: ["rw /datasets"] } },
+    });
+
+    await expect(ctx.fs.resolve("notes.md", { cwd: workspace })).rejects.toMatchObject({
+      code: "FS_SANDBOX_DENIED",
+    });
   });
 });
 

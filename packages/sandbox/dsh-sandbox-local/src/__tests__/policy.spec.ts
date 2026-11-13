@@ -54,8 +54,13 @@ async function mount(
   return { ctx, harness };
 }
 
-function install(ctx: Context): void {
-  installRuntimeContexts(ctx, RULES, () => ({ mode: "workspace-write", workspaceRoot: "/w" }));
+function install(ctx: Context, universalDenies: readonly string[] = []): void {
+  installRuntimeContexts(
+    ctx,
+    () => RULES,
+    () => ({ mode: "workspace-write", workspaceRoot: "/w" }),
+    () => universalDenies,
+  );
 }
 
 async function contextsOf(ctx: Context, agent: Agent): Promise<Map<string, string>> {
@@ -92,6 +97,23 @@ describe("sandbox:policy 的文本", () => {
       renderPolicyContext({ mode: "danger-full-access", workspaceRoot: "/w" }, EMPTY_RULES),
     ).not.toContain("不是文件缺失");
   });
+
+  it("读入口的共同拒绝（别的预设声明的 --）单独一段，已经在本预设里的不重复", () => {
+    const text = renderPolicyContext({ mode: "workspace-write", workspaceRoot: "/w" }, RULES, [
+      "**/*.pem",
+      "/secrets",
+    ]);
+    expect(text).toContain("拒绝（读写都拒）：**/*.pem。");
+    expect(text).toContain("所有预设共同拒绝读取：/secrets。");
+    expect(text.match(/\*\*\/\*\.pem/gu)).toHaveLength(1);
+  });
+
+  it("没有额外共同拒绝时不出现那一段", () => {
+    const text = renderPolicyContext({ mode: "workspace-write", workspaceRoot: "/w" }, RULES, [
+      "**/*.pem",
+    ]);
+    expect(text).not.toContain("所有预设共同拒绝读取");
+  });
 });
 
 describe("agent 的第一次装配", () => {
@@ -106,6 +128,16 @@ describe("agent 的第一次装配", () => {
     expect(first).toContain("额外可写：/tmp。");
     expect(first).not.toBe(OFFICIAL_SANDBOX_TEXT);
     expect(second).toBe(first);
+  });
+
+  it("读入口的共同拒绝也进 agent 的文本（别的预设的 -- 对本会话的读取生效）", async () => {
+    const { ctx, harness } = await mount();
+    install(ctx, ["/secrets"]);
+    const agent = await harness.create(SessionId("policy-universal"));
+
+    expect((await contextsOf(ctx, agent)).get(SANDBOX_POLICY_CONTEXT)).toContain(
+      "所有预设共同拒绝读取：/secrets。",
+    );
   });
 
   it("本行晚于 agent 挂载（行重挂）时也覆盖已经存在的 agent", async () => {

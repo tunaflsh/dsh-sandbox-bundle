@@ -3,8 +3,23 @@ import z from "@deepseek-ai/schemastery";
 import type { Config as UpstreamFsConfig } from "@deepseek-ai/dsh-fs-local";
 import type { Config as UpstreamSandboxConfig } from "@deepseek-ai/dsh-sandbox-local";
 
+/** One permission preset's additional sandbox configuration. */
+export interface PresetAccessConfig {
+  /**
+   * Additional `access` entries for sessions currently on this preset. They are **added after** the top-level
+   * `access` baseline, so a preset can tighten or widen its own fence but can never relax the deployment baseline.
+   */
+  access?: string | string[];
+}
+
+/** The same entry after resolution: volatile snapshots make the array read-only. */
+export interface ResolvedPresetAccessConfig {
+  access?: string | readonly string[];
+}
+
 export interface Config extends UpstreamSandboxConfig, UpstreamFsConfig {
   access?: string | string[];
+  presets?: Record<string, PresetAccessConfig>;
 }
 
 // schema 解析之后的形状：`access` 是 volatile 稳定引用（读它要过 `.get()`）；其余字段也是 volatile，
@@ -13,6 +28,7 @@ export interface Config extends UpstreamSandboxConfig, UpstreamFsConfig {
 export interface ResolvedConfig extends Omit<
   Config,
   | "access"
+  | "presets"
   | "runnerCommand"
   | "runnerFailureSignatures"
   | "probeTimeoutMs"
@@ -20,6 +36,7 @@ export interface ResolvedConfig extends Omit<
   | "diffBasisMaxBytes"
 > {
   readonly access: Volatile<string | string[]>;
+  readonly presets: Volatile<Record<string, ResolvedPresetAccessConfig>>;
   readonly runnerCommand: Volatile<readonly string[]>;
   readonly runnerFailureSignatures: Volatile<readonly string[]>;
   readonly probeTimeoutMs: Volatile<number>;
@@ -48,6 +65,34 @@ export const Config: z<Config, ResolvedConfig> = z.object({
       }),
     )
     .volatile(),
+  presets: z
+    .dict(
+      z.object({
+        access: z.union([z.array(z.string()), z.string()]).description(
+          localized({
+            zh: "这个预设额外吃的规则（与顶层 `access` 同语法）。只加不减：它们叠加在顶层 `access` 之后。",
+            en: "Extra rules for this preset (same syntax as the top-level `access`). Additive only: they are layered after the top-level entries.",
+          }),
+        ),
+      }),
+    )
+    .default({})
+    .volatile()
+    .description(
+      localized({
+        zh:
+          "按权限预设的追加规则，键是 `/permission <名>` 里的预设名（例如 `my-custom-preset`）。" +
+          "顶层 `access` 是部署基线、每个预设都吃；这里写的条目只对当前会话选中的那个预设生效，且只加不减" +
+          "（预设不能放松部署围栏）。改名 / 改值当场生效，不用重挂这一行；改预设表本身（`/permission` 认识哪些名字）" +
+          "归上游 `permission-presets` 那一行的 `presets`。",
+        en:
+          "Additional rules per permission preset, keyed by the name used with `/permission <name>` (for example " +
+          "`my-custom-preset`). The top-level `access` is the deployment baseline every preset eats; entries here apply " +
+          "only while a session is on that preset and are additive (a preset cannot relax the deployment fence). Edits " +
+          "take effect on the next rule compile without remounting; which names `/permission` knows stays owned by the " +
+          "upstream `permission-presets` row config.",
+      }),
+    ),
   runnerCommand: z
     .array(z.string())
     .default([])

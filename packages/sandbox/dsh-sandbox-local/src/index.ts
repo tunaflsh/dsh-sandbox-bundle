@@ -2,20 +2,21 @@ import type { Context } from "@deepseek-ai/cordis";
 import type { ResolvedConfig } from "./config.ts";
 import { ConfigurableFileSystem } from "./fs.ts";
 import { installRuntimeContexts } from "./policy.ts";
-import { ruleSourceOf, type RuleSource } from "./rules.ts";
+import { AccessCatalog, RuleRuntime, sessionRuleSourceOf } from "./presets.ts";
+import type { RuleSource } from "./rules.ts";
 import { ConfigurableSandboxProvider } from "./sandbox.ts";
 
 export { Config } from "./config.ts";
-export type { ResolvedConfig } from "./config.ts";
+export type { PresetAccessConfig, ResolvedConfig } from "./config.ts";
 
 export const name = "sandbox-local";
 
 export const inject = ["sandboxPolicy"];
 
-function warnAboutDegradedRules(ctx: Context, rules: RuleSource): void {
-  const grants = rules.allowWrite.length > 0;
-  const readOnly = rules.readOnly.length > 0;
-  const denials = rules.deny.length > 0;
+function warnAboutDegradedRules(ctx: Context, sources: readonly RuleSource[]): void {
+  const grants = sources.some((source) => source.allowWrite.length > 0);
+  const readOnly = sources.some((source) => source.readOnly.length > 0);
+  const denials = sources.some((source) => source.deny.length > 0);
   if (!grants && !readOnly && !denials) return;
   if (process.platform === "darwin") return;
   if (readOnly || denials) {
@@ -35,11 +36,22 @@ function warnAboutDegradedRules(ctx: Context, rules: RuleSource): void {
 }
 
 export function apply(ctx: Context, config: ResolvedConfig): void {
-  const rules = ruleSourceOf(config.access.get(), process.env);
-  warnAboutDegradedRules(ctx, rules);
-  new ConfigurableSandboxProvider(ctx, config);
-  new ConfigurableFileSystem(ctx, config);
+  // 两层规则：顶层 `access` 是部署基线（每个预设都吃），`presets.<名>.access` 是那个预设的追加（只加不减）。
+  // 当前预设从 `ctx.permissionPresets.current(session)` 读——`/permission <名>` 选中的那个，自定义名同样成立。
+  const catalog = new AccessCatalog(() => ({
+    access: config.access.get(),
+    presets: config.presets.get(),
+  }));
+  const runtime = new RuleRuntime(catalog);
+  warnAboutDegradedRules(ctx, catalog.sources());
+  new ConfigurableSandboxProvider(ctx, config, runtime);
+  new ConfigurableFileSystem(ctx, config, runtime);
   // 替换了 ctx.sandbox / ctx.fs，`sandbox:policy` 那段运行时文本也要跟着换，`approval:policy` 换成中文
-  // （见 policy.ts）。
-  installRuntimeContexts(ctx, rules, (session) => ctx.sandboxPolicy.resolve({ session }));
+  // （见 policy.ts）。文本按会话的当前预设取规则；读入口的共同拒绝也如实写进去。
+  installRuntimeContexts(
+    ctx,
+    sessionRuleSourceOf(ctx, catalog),
+    (session) => ctx.sandboxPolicy.resolve({ session }),
+    () => catalog.readSource().deny,
+  );
 }

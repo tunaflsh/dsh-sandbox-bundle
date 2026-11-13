@@ -17,7 +17,32 @@
       - "-- **/*.pem"
 ```
 
-规则语法、命中优先级、平台表达能力、六个字段，以及两条运行时快照的接管方式见
+**按权限预设的追加规则**：顶层 `access` 是部署基线（每个预设都吃），`presets.<预设名>.access` 只对
+`/permission <预设名>` 选中的会话生效，且只加不减（预设不能放松部署围栏）。预设名与选择归上游
+`permission-presets` 那一行——它的 `presets` 表里有的名字，`/permission` 才认识（自定义名同样成立）：
+
+```yaml
+# patch 的 config 是整键替换（不是深合并）：要保留基线那三档，得在这里一并写出来。
+- id: permission
+  name: '@deepseek-ai/dsh-permission-presets'
+  config:
+    presets:
+      read-only: { sandbox: read-only, approval: ask }
+      workspace-write: { sandbox: workspace-write, approval: ask }
+      danger-full-access: { sandbox: danger-full-access, approval: never }
+      my-custom-preset: { sandbox: workspace-write, approval: ask, name: "我的预设" }
+- id: sandbox-local
+  config:
+    access: ["-- **/*.pem"]
+    presets:
+      my-custom-preset:
+        access: ["rw {{ env.HOME }}/.cache/huggingface", "dev /dev/nvidia0"]
+```
+
+有会话的入口（子进程、`write` / `edit`）按该会话当前预设取规则；读入口（`read` / `ls` / `grep` 的内容读取）
+没有会话可判，取所有来源的拒绝并集——任一预设声明的 `--` 对所有预设的读取都生效。
+
+规则语法、命中优先级、平台表达能力、七个字段、两层规则与两条运行时快照的接管方式见
 [设计 可配置沙箱的规则面与平台降级](./.agents/designs/20260929-可配置沙箱的规则面与平台降级.md)。
 
 ## 装配

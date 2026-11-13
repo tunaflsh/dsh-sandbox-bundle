@@ -7,7 +7,10 @@
 
 - `rules.spec.ts` / `dialects.spec.ts` / `plugin.spec.ts`：规则解析与命中优先级、平台方言的 argv / SBPL 生成、
   插件装配——纯 node，任何平台可跑。
-- `config-surface.spec.ts` / `field-wording.spec.ts`：六个字段的 schema 形状（`access` 可改、其余
+- `presets.spec.ts`：两层规则（顶层 `access` 基线 + `presets.<名>.access` 追加）、会话当前预设的读取
+  （`ctx.permissionPresets.current(session)`，缺席 / 未就绪回落基线）、读入口的拒绝并集、编译缓存跟着
+  volatile 值走。
+- `config-surface.spec.ts` / `field-wording.spec.ts`：七个字段的 schema 形状（`access` 与 `presets` 可改、其余
   `.volatile().disabled()`）与字段文案。
 - `policy.spec.ts`：两条运行时文本的接管（真 agent + 真 `systemPrompt.assemble`：**第一次**装配就是中文、两次一致；
   `approval:policy` 按有效策略选段；agentless 保持官方那条）。

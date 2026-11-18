@@ -51,6 +51,30 @@
 规则语法、命中优先级、平台表达能力、七个字段、两层规则与两条运行时快照的接管方式见
 [设计 可配置沙箱的规则面与平台降级](./.agents/designs/20260929-可配置沙箱的规则面与平台降级.md)。
 
+## 共享宿主 PID namespace（`hostPid`）
+
+bwrap 默认给每个子进程一个新的 PID namespace。顶层 `hostPid: true` 是部署默认，让所有 bwrap 子进程留在
+**调用方（宿主）** 的 PID namespace 里（去掉上游 `bwrapProfileArgs` 硬编码的 `--unshare-pid`）；
+`presets.<预设名>.hostPid` 按预设覆盖它——`false` 可以在某个预设上收紧回私有 namespace：
+
+```yaml
+- id: sandbox-local
+  config:
+    hostPid: true                 # 部署默认：共享宿主 PID namespace（默认 false）
+    access: ["-- **/*.pem"]
+    presets:
+      my-custom-preset:
+        hostPid: false            # 这个预设仍用私有 PID namespace
+      host-tools:
+        access: ["rw /srv/models"]
+        # 不写 hostPid → 继承顶层 true
+```
+
+开启后 `systemctl --user`、`niri` 等按宿主 PID 认人的工具才能从沙箱里用。代价是一次**隔离 opt-out**：
+沙箱里的命令能看见、并能给同 UID 的宿主进程（包括 DSH 自己）发信号；文件规则不变。默认关闭，只影响 bwrap；
+runner 用 `--unshare-all` / `--pidns` 时执行会 fail loud，而不是静默保留私有（或别的）namespace。决策与取舍见
+[ADR 共享宿主 PID 命名空间](./.agents/adrs/20261114-共享宿主PID命名空间.md)。
+
 ## 装配
 
 行数据在本包的 `./rows` 出口（禁官方 `sandbox` / `fs-sandbox` 两行 + 插入本包一行）；采用它的部署 bundle 是

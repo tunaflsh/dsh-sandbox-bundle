@@ -1,11 +1,12 @@
 import { execFile } from "node:child_process";
-import { mkdir, rm, writeFile } from "node:fs/promises";
+import { mkdir, readlink, rm, writeFile } from "node:fs/promises";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { Context } from "@deepseek-ai/cordis";
 import type { SandboxExecutionPolicy } from "@deepseek-ai/dsh-sandbox";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { keepCallerPidNamespace } from "../dialects.ts";
 import * as plugin from "../index.ts";
 
 const execFileAsync = promisify(execFile);
@@ -147,5 +148,37 @@ describe.skipIf(!usable)("真实 bwrap 下的 -- 拒绝", () => {
     contexts.push(ctx);
 
     expect(await runOk(ctx, `cat ${JSON.stringify(join(secretDir, "secret"))}`)).toBe("TOKEN=1");
+  });
+});
+
+describe.skipIf(!usable)("保留调用方 PID namespace", () => {
+  const PROFILE = [
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev",
+    "/dev",
+    "--unshare-pid",
+    "--proc",
+    "/proc",
+    "--die-with-parent",
+    "--",
+    "readlink",
+    "/proc/self/ns/pid",
+  ];
+
+  it("去掉 --unshare-pid 后 bwrap 与调用方共享 PID namespace", async () => {
+    const [program, ...args] = keepCallerPidNamespace(["bwrap", ...PROFILE]);
+    const result = await capture(program as string, args);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).toBe(await readlink("/proc/self/ns/pid"));
+  });
+
+  it("默认（保留 --unshare-pid）是新的私有 PID namespace", async () => {
+    const result = await capture("bwrap", PROFILE);
+
+    expect(result.status, result.stderr).toBe(0);
+    expect(result.stdout.trim()).not.toBe(await readlink("/proc/self/ns/pid"));
   });
 });

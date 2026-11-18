@@ -59,6 +59,8 @@ describe("沙箱 的字段文案", () => {
     expect(b.described.map((entry) => ({ ns: entry.ns, path: entry.path }))).toEqual([
       { ns: "sandbox-local", path: ["access"] },
       { ns: "sandbox-local", path: ["presets"] },
+      { ns: "sandbox-local", path: ["hostPid"] },
+      { ns: "sandbox-local", path: ["presets", "*", "hostPid"] },
     ]);
   });
 
@@ -69,6 +71,8 @@ describe("沙箱 的字段文案", () => {
     expect(b.described.map((entry) => entry.read())).toEqual([
       { label: zh.access, hint: zh.accessHint },
       { label: zh.presets, hint: zh.presetsHint },
+      { label: zh.hostPid, hint: zh.hostPidHint },
+      { label: zh.presetHostPid, hint: zh.presetHostPidHint },
     ]);
   });
 

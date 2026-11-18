@@ -9,10 +9,17 @@ import { en, zh, type SandboxFieldLocaleKey } from "./locales.ts";
 // 本包 host 行 id：行配置页读的就是这个命名空间。
 export const SANDBOX_NS = "sandbox-local";
 
-// 这一行里需要中文文案的字段（各自的说明键）。
+// 这一行里需要中文文案的字段（各自的说明键）。`presets` 是按预设名开键的字典，值里再带一个
+// `hostPid`；提示面按 `*` 模板匹配动态键。
 const FIELDS = [
-  ["access", "accessHint"],
-  ["presets", "presetsHint"],
+  { path: ["access"], key: "access", hint: "accessHint" },
+  { path: ["presets"], key: "presets", hint: "presetsHint" },
+  { path: ["hostPid"], key: "hostPid", hint: "hostPidHint" },
+  {
+    path: ["presets", "*", "hostPid"],
+    key: "presetHostPid",
+    hint: "presetHostPidHint",
+  },
 ] as const;
 
 // 本页字典的命名空间。
@@ -37,10 +44,10 @@ export function apply(ctx: Context): void {
   ctx.inject(["schemaFormHints"], (scope) =>
     scope.effect(() => {
       const hints = scope.schemaFormHints;
-      const offs = FIELDS.map(([key, hint]) =>
-        hints.describe(SANDBOX_NS, [key], () => ({
-          label: t(key),
-          hint: t(hint),
+      const offs = FIELDS.map((field) =>
+        hints.describe(SANDBOX_NS, field.path, () => ({
+          label: t(field.key),
+          hint: t(field.hint),
         })),
       );
       return () => {

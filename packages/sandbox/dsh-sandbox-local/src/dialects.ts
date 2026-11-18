@@ -46,6 +46,33 @@ export function dialectOf(argv: readonly string[]): SandboxDialect | undefined {
   return undefined;
 }
 
+/**
+ * Drop bwrap's `--unshare-pid` so the confined command keeps the caller's PID namespace.
+ *
+ * The upstream profile hardcodes the flag; this is the only seam that can undo it. The separator is the
+ * boundary — arguments after `--` belong to the command and are never inspected. Non-bwrap dialects pass
+ * through unchanged (they never created a private PID namespace to begin with).
+ *
+ * Keeping the caller's namespace is an isolation opt-out: the command can see and signal same-UID host
+ * processes. `--unshare-all` / `--pidns` cannot be split safely here, so they fail loud instead of silently
+ * keeping a private (or a foreign) namespace.
+ * @param argv - the confined argv returned by the upstream provider.
+ * @returns the same argv with every runner-side `--unshare-pid` removed.
+ */
+export function keepCallerPidNamespace(argv: readonly string[]): string[] {
+  if (dialectOf(argv) !== "bwrap") return [...argv];
+  const separator = separatorIndex(argv);
+  const runner = argv.slice(0, separator);
+  const pinned = runner.find((arg) => arg === "--unshare-all" || arg === "--pidns");
+  if (pinned !== undefined) {
+    throw new Error(
+      `sandbox: hostPid cannot be honored because the bwrap runner uses ${pinned}; ` +
+        "list the individual --unshare-* flags instead, without --unshare-pid or --pidns",
+    );
+  }
+  return [...runner.filter((arg) => arg !== "--unshare-pid"), ...argv.slice(separator)];
+}
+
 function sbplString(value: string): string {
   return `"${value.replaceAll("\\", String.raw`\\`).replaceAll('"', String.raw`\"`)}"`;
 }

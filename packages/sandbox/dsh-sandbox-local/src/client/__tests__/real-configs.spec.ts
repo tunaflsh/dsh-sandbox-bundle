@@ -127,6 +127,7 @@ describe("真配置排出的行", () => {
     expect(add?.kind).toBe("prop");
     expect(add?.kind === "prop" ? add.options.map((option) => option.key) : []).toEqual([
       "presets",
+      "hostPid",
       "runnerCommand",
       "runnerFailureSignatures",
       "probeTimeoutMs",

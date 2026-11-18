@@ -10,16 +10,28 @@ export interface PresetAccessConfig {
    * `access` baseline, so a preset can tighten or widen its own fence but can never relax the deployment baseline.
    */
   access?: string | string[];
+  /**
+   * Run this preset's confined subprocesses in the caller's (host) PID namespace, overriding the top-level
+   * `hostPid` for this preset. Unset means "inherit the deployment default". bwrap only; this is an isolation
+   * opt-out: sandboxed commands can then see and signal same-UID host processes, including DSH itself.
+   */
+  hostPid?: boolean;
 }
 
 /** The same entry after resolution: volatile snapshots make the array read-only. */
 export interface ResolvedPresetAccessConfig {
   access?: string | readonly string[];
+  hostPid?: boolean;
 }
 
 export interface Config extends UpstreamSandboxConfig, UpstreamFsConfig {
   access?: string | string[];
   presets?: Record<string, PresetAccessConfig>;
+  /**
+   * Deployment default for the PID namespace: `true` keeps bwrap subprocesses in the caller's (host) PID
+   * namespace. A preset's own `hostPid` overrides it. Defaults to false (private PID namespace).
+   */
+  hostPid?: boolean;
 }
 
 // schema 解析之后的形状：`access` 是 volatile 稳定引用（读它要过 `.get()`）；其余字段也是 volatile，
@@ -29,6 +41,7 @@ export interface ResolvedConfig extends Omit<
   Config,
   | "access"
   | "presets"
+  | "hostPid"
   | "runnerCommand"
   | "runnerFailureSignatures"
   | "probeTimeoutMs"
@@ -37,6 +50,7 @@ export interface ResolvedConfig extends Omit<
 > {
   readonly access: Volatile<string | string[]>;
   readonly presets: Volatile<Record<string, ResolvedPresetAccessConfig>>;
+  readonly hostPid: Volatile<boolean>;
   readonly runnerCommand: Volatile<readonly string[]>;
   readonly runnerFailureSignatures: Volatile<readonly string[]>;
   readonly probeTimeoutMs: Volatile<number>;
@@ -74,6 +88,19 @@ export const Config: z<Config, ResolvedConfig> = z.object({
             en: "This preset's own rules (same syntax as the top-level `access`). An entry overrides the baseline entry with the same path/pattern (loosen or tighten); unmentioned baseline entries stay inherited.",
           }),
         ),
+        hostPid: z.boolean().description(
+          localized({
+            zh:
+              "覆盖顶层 `hostPid`：`true` 让这个预设的 bwrap 子进程留在调用方的 PID namespace 里，" +
+              "`false` 强制回私有 PID namespace；不写就继承顶层默认。开启后 `systemctl --user`、`niri` 等" +
+              "按宿主 PID 认人的工具才能用；代价是沙箱里的命令能看见、并能给同 UID 的宿主进程（包括 DSH 自己）发信号。",
+            en:
+              "Overrides the top-level `hostPid`: `true` keeps this preset's bwrap subprocesses in the caller's " +
+              "(host) PID namespace, `false` forces a private one; unset inherits the deployment default. When on, " +
+              "tools that identify peers by host PID — `systemctl --user`, `niri` — work; the cost is that " +
+              "sandboxed commands can see, and signal, same-UID host processes (including DSH itself).",
+          }),
+        ),
       }),
     )
     .default({})
@@ -84,6 +111,7 @@ export const Config: z<Config, ResolvedConfig> = z.object({
           "按权限预设的规则，键是 `/permission <名>` 里的预设名（例如 `my-custom-preset`）。" +
           "顶层 `access` 是部署基线、每个预设都吃；这里写的条目只对当前会话选中的那个预设生效，**同一个路径/模式的" +
           "条目覆盖基线里的同名条目**（可放开也可收紧），其余基线照旧继承。子代理沿父会话继承预设。" +
+          "`hostPid` 覆盖顶层的同名默认值；不写就继承。" +
           "改名 / 改值当场生效，不用重挂这一行；改预设表本身（`/permission` 认识哪些名字）" +
           "归上游 `permission-presets` 那一行的 `presets`。",
         en:
@@ -91,10 +119,30 @@ export const Config: z<Config, ResolvedConfig> = z.object({
           "`my-custom-preset`). The top-level `access` is the deployment baseline every preset eats; entries here apply " +
           "only while a session is on that preset, and an entry with the same path/pattern overrides the baseline entry " +
           "(loosen or tighten); the rest of the baseline stays inherited. Subagents inherit the parent session's preset. " +
+          "`hostPid` overrides the top-level default; unset inherits it. " +
           "Edits take effect on the next rule compile without remounting; which names `/permission` knows stays owned by " +
           "the upstream `permission-presets` row config.",
       }),
     ),
+  hostPid: z
+    .boolean()
+    .default(false)
+    .description(
+      localized({
+        zh:
+          "部署默认的 PID namespace：`true` 让 bwrap 子进程留在调用方（宿主）的 PID namespace 里，" +
+          "`false`（默认）创建私有 PID namespace。预设自己的 `hostPid` 覆盖它。开启后 `systemctl --user`、" +
+          "`niri` 等按宿主 PID 认人的工具才能用；代价是沙箱能看见、并能给同 UID 的宿主进程（包括 DSH 自己）" +
+          "发信号。只影响 bwrap，别的 runner 本来就没有这层隔离。改值当场生效。",
+        en:
+          "Deployment PID namespace default: `true` keeps bwrap subprocesses in the caller's (host) PID namespace, " +
+          "`false` (default) creates a private one. A preset's own `hostPid` overrides it. When on, tools that " +
+          "identify peers by host PID — `systemctl --user`, `niri` — work; the cost is that the sandbox can see, " +
+          "and signal, same-UID host processes (including DSH itself). bwrap only; other runners never created a " +
+          "private PID namespace. Edits apply immediately.",
+      }),
+    )
+    .volatile(),
   runnerCommand: z
     .array(z.string())
     .default([])

@@ -117,6 +117,7 @@ describe("deny 规则", () => {
     plugin.apply(ctx, {
       access: { get: () => entries },
       presets: volatile({}),
+      hostPid: volatile(false),
       cwd: volatile(workspace),
       runnerCommand: volatile([]),
       runnerFailureSignatures: volatile([]),
@@ -246,6 +247,55 @@ describe("按权限预设的配置", () => {
     mode: "workspace-write",
     workspaceRoot: workspace,
     sessionId: SessionId(sessionId),
+  });
+
+  it("hostPid：只有声明它的预设共享调用方 PID namespace", async () => {
+    const ctx = await mount(
+      { presets: { host: { hostPid: true }, isolated: {} } },
+      { "s-host": "host", "s-isolated": "isolated" },
+    );
+    const provider = ctx.sandbox as ConfigurableSandboxProvider;
+    provider.internals = { chain: ["bwrap"] };
+
+    const host = await provider.confine(["bash", "-c", "echo --unshare-pid"], policyOf("s-host"));
+    expect(host.argv).not.toContain("--unshare-pid");
+    expect(host.argv).toContain("--proc");
+    // 分隔符之后的命令参数不参与改写（即使文本里也有这个旗标）。
+    expect(host.argv.slice(host.argv.indexOf("--") + 1)).toEqual([
+      "bash",
+      "-c",
+      "echo --unshare-pid",
+    ]);
+
+    const isolated = await provider.confine(["bash", "-c", "echo hi"], policyOf("s-isolated"));
+    expect(isolated.argv).toContain("--unshare-pid");
+
+    const agentless = await provider.confine(["bash", "-c", "echo hi"], {
+      mode: "workspace-write",
+      workspaceRoot: workspace,
+    });
+    expect(agentless.argv).toContain("--unshare-pid");
+  });
+
+  it("hostPid：顶层默认 + 预设覆盖（false 收紧回私有）", async () => {
+    const ctx = await mount(
+      { hostPid: true, presets: { isolated: { hostPid: false } } },
+      { "s-default": "custom", "s-isolated": "isolated" },
+    );
+    const provider = ctx.sandbox as ConfigurableSandboxProvider;
+    provider.internals = { chain: ["bwrap"] };
+
+    const fallback = await provider.confine(["bash", "-c", "echo hi"], policyOf("s-default"));
+    expect(fallback.argv).not.toContain("--unshare-pid");
+
+    const tightened = await provider.confine(["bash", "-c", "echo hi"], policyOf("s-isolated"));
+    expect(tightened.argv).toContain("--unshare-pid");
+
+    const agentless = await provider.confine(["bash", "-c", "echo hi"], {
+      mode: "workspace-write",
+      workspaceRoot: workspace,
+    });
+    expect(agentless.argv).not.toContain("--unshare-pid");
   });
 
   it("写入口取会话当前 preset 的规则：gpu 的 rw 与 locked 的 -- 互不串台", async () => {

@@ -2,7 +2,12 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { DIALECT_CAPABILITIES, dialectOf, extendConfinedArgv } from "../dialects.ts";
+import {
+  DIALECT_CAPABILITIES,
+  dialectOf,
+  extendConfinedArgv,
+  keepCallerPidNamespace,
+} from "../dialects.ts";
 import { compileRules, ruleSourceOf } from "../rules.ts";
 
 const WORKSPACE = "/ws";
@@ -88,6 +93,70 @@ describe("dialectOf", () => {
     expect(dialectOf(LANDLOCK_ARGV)).toBe("landlock");
     expect(dialectOf(WINDOWS_ARGV)).toBe("windows-acl");
     expect(dialectOf(["/custom/runner", "true"])).toBeUndefined();
+  });
+});
+
+describe("keepCallerPidNamespace", () => {
+  const BWRAP_PIDNS_ARGV = [
+    "bwrap",
+    "--ro-bind",
+    "/",
+    "/",
+    "--dev",
+    "/dev",
+    "--unshare-pid",
+    "--proc",
+    "/proc",
+    "--die-with-parent",
+    "--",
+    "bash",
+    "-c",
+    "echo --unshare-pid",
+  ];
+
+  it("bwrap：去掉 runner 段的 --unshare-pid，命令参数里的同名文本原样保留", () => {
+    expect(keepCallerPidNamespace(BWRAP_PIDNS_ARGV)).toEqual([
+      "bwrap",
+      "--ro-bind",
+      "/",
+      "/",
+      "--dev",
+      "/dev",
+      "--proc",
+      "/proc",
+      "--die-with-parent",
+      "--",
+      "bash",
+      "-c",
+      "echo --unshare-pid",
+    ]);
+  });
+
+  it("bwrap：重复的 --unshare-pid 全部去掉", () => {
+    const argv = ["bwrap", "--unshare-pid", "--ro-bind", "/", "/", "--unshare-pid", "--", "true"];
+    expect(keepCallerPidNamespace(argv)).toEqual(["bwrap", "--ro-bind", "/", "/", "--", "true"]);
+  });
+
+  it("非 bwrap 方言原样返回（它们本来就没有私有 PID namespace）", () => {
+    expect(keepCallerPidNamespace(SEATBELT_ARGV)).toEqual(SEATBELT_ARGV);
+    expect(keepCallerPidNamespace(LANDLOCK_ARGV)).toEqual(LANDLOCK_ARGV);
+    expect(keepCallerPidNamespace(["/custom/runner", "--", "true"])).toEqual([
+      "/custom/runner",
+      "--",
+      "true",
+    ]);
+  });
+
+  it("bwrap 用 --unshare-all 时抛错（否则会静默保留私有 PID namespace）", () => {
+    expect(() => keepCallerPidNamespace(["bwrap", "--unshare-all", "--", "true"])).toThrow(
+      /--unshare-all/,
+    );
+  });
+
+  it("bwrap 用 --pidns 时也抛错（那不是调用方的 PID namespace）", () => {
+    expect(() => keepCallerPidNamespace(["bwrap", "--pidns", "3", "--", "true"])).toThrow(
+      /--pidns/,
+    );
   });
 });
 

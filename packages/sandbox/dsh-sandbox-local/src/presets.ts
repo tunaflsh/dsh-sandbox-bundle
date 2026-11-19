@@ -1,8 +1,11 @@
 // 按权限预设的配置（`presets.<名>.access`）：
 //
-// - 顶层 `access` 是**部署基线**，每个预设都吃；预设条目是**追加**——只加不减，所以选一个预设不会放松部署围栏。
+// - 顶层 `access` 是**部署基线**；`presets.<名>.access` 按 **rule key**（展开后的路径/模式）覆盖基线里的同名条目
+//   （`rw` / `r-` / `--` 算同一个 key），没被提到的基线条目照旧继承——预设既能放开基线的拒绝，也能收紧
+//   基线的授权。
 // - 有会话的入口（子进程 `confine` 与 `writeText` / `editText`）用**这个会话当前预设**的合成规则；
-//   当前预设读 `ctx.permissionPresets.current(session)`（`/permission <名>` 选中的那个，含自定义名）。
+//   当前预设读 `ctx.permissionPresets.current(session)`（`/permission <名>` 选中的那个，含自定义名）；子代理沿
+//   `parentSession` 继承父会话的预设。
 // - 读入口（上游 `ctx.fs.resolve` / 内容读取方法）**拿不到会话**：取所有来源的拒绝并集，任一预设声明的 `--`
 //   对所有预设的读取都生效（宁可多拒，不可静默放行）。
 //
@@ -38,8 +41,8 @@ function permissionPresetsOf(ctx: Context): PermissionPresetServiceLike | undefi
   return lookup("permissionPresets") as PermissionPresetServiceLike | undefined;
 }
 
-/** The session's current preset name, or `undefined` when it cannot be read yet. */
-function currentPreset(ctx: Context, session: Session): string | undefined {
+/** The session's own permission preset, or `undefined` when it cannot be read yet. */
+function ownPreset(ctx: Context, session: Session): string | undefined {
   const presets = permissionPresetsOf(ctx);
   if (presets === undefined) return undefined;
   try {
@@ -48,6 +51,33 @@ function currentPreset(ctx: Context, session: Session): string | undefined {
     // 投影还没注册完（激活期）或会话还没有权限事实：按"读不到预设"处理，回落部署基线。
     return undefined;
   }
+}
+
+/** Guard against a malformed lineage (a cycle would otherwise recurse forever). */
+const MAX_LINEAGE_DEPTH = 16;
+
+/**
+ * The preset a session should use for sandbox-local rules. A delegated subagent follows its
+ * `parentSession` chain so it inherits the delegating session's preset (the child's own projection is
+ * usually `custom`: delegation pins approval to `never`, which matches no configured preset). A fork is
+ * not a subagent — `origin` must be `'subagent'`, per the Session header contract — and a child whose
+ * parent is no longer live keeps its own preset (usually the baseline).
+ * @param ctx - the plugin context (sessions and permission presets are optional services).
+ * @param session - the session whose rules are being resolved.
+ * @param seen - ids already visited on this chain (cycle guard).
+ * @returns the inherited or own preset name, or `undefined` for the baseline.
+ */
+function currentPreset(
+  ctx: Context,
+  session: Session,
+  seen: Set<SessionId> = new Set(),
+): string | undefined {
+  const { origin, parentSession } = session.header;
+  if (origin !== "subagent" || parentSession === undefined) return ownPreset(ctx, session);
+  if (seen.has(session.id) || seen.size >= MAX_LINEAGE_DEPTH) return ownPreset(ctx, session);
+  seen.add(session.id);
+  const parent = ctx.get("sessions")?.get(parentSession);
+  return parent === undefined ? ownPreset(ctx, session) : currentPreset(ctx, parent, seen);
 }
 
 /**
@@ -75,6 +105,28 @@ export function sessionRuleSourceOf(
   return (session) => catalog.sourceFor(currentPreset(ctx, session));
 }
 
+/**
+ * Identity of one access entry for override purposes: the expanded path/pattern text with duplicate and
+ * trailing slashes removed. A preset that re-declares this key replaces the baseline entries with the
+ * same key (whatever their kind — `--` / `r-` / `rw`).
+ */
+function ruleKey(value: string): string {
+  const collapsed = value.trim().replace(/\/{2,}/gu, "/").replace(/^\.\//u, "");
+  return collapsed.length > 1 ? collapsed.replace(/\/+$/u, "") : collapsed;
+}
+
+/** Drop every entry whose rule key is overridden by the preset layer. */
+function withoutKeys(source: RuleSource, keys: ReadonlySet<string>): RuleSource {
+  if (keys.size === 0) return source;
+  const keep = (values: readonly string[]): string[] =>
+    values.filter((value) => !keys.has(ruleKey(value)));
+  return {
+    allowWrite: keep(source.allowWrite),
+    readOnly: keep(source.readOnly),
+    deny: keep(source.deny),
+  };
+}
+
 /** First occurrence wins: preset entries repeat baseline lines often enough to matter in the prompt text. */
 function unique(values: readonly string[]): string[] {
   const seen = new Set<string>();
@@ -100,7 +152,9 @@ export class AccessCatalog {
   }
 
   /**
-   * The effective rules for one preset: baseline + that preset's additional entries (additive only).
+   * The effective rules for one preset: the baseline, minus every entry the preset re-declares (same rule
+   * key, any kind), plus the preset's own entries. A preset can therefore loosen a baseline `--` / `r-`
+   * or tighten a baseline `rw`; entries it does not mention stay inherited.
    * @param preset - the current preset name; `undefined`/`custom`/an unknown name eats the baseline alone.
    * @returns the merged rule source.
    */
@@ -110,12 +164,17 @@ export class AccessCatalog {
       preset !== undefined && Object.hasOwn(layers.presets, preset)
         ? layers.presets[preset]
         : undefined;
+    if (entry === undefined) return ruleSourceOf(layers.access, this.env);
     const baseline = ruleSourceOf(layers.access, this.env);
-    const extra = ruleSourceOf(entry?.access, this.env);
+    const extra = ruleSourceOf(entry.access, this.env);
+    const overridden = new Set(
+      [...extra.allowWrite, ...extra.readOnly, ...extra.deny].map(ruleKey),
+    );
+    const kept = withoutKeys(baseline, overridden);
     return {
-      allowWrite: unique([...baseline.allowWrite, ...extra.allowWrite]),
-      readOnly: unique([...baseline.readOnly, ...extra.readOnly]),
-      deny: unique([...baseline.deny, ...extra.deny]),
+      allowWrite: unique([...kept.allowWrite, ...extra.allowWrite]),
+      readOnly: unique([...kept.readOnly, ...extra.readOnly]),
+      deny: unique([...kept.deny, ...extra.deny]),
     };
   }
 
@@ -130,6 +189,8 @@ export class AccessCatalog {
 
   /**
    * The read entry's fail-closed deny set: baseline plus every preset's additional `--` entries.
+   * Preset overrides do NOT apply here: the read entry has no session, so dropping a denial one preset
+   * overrides would let every other preset read it. Reads stay conservative (see the read-entry debt).
    * @returns a rule source with only denies (read has no write/read-only/device effect).
    */
   readSource(): RuleSource {

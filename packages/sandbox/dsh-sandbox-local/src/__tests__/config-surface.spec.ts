@@ -50,10 +50,10 @@ describe("设置页上的字段面", () => {
 
   it("presets 解析成 volatile 的「预设名 → 额外规则」表", () => {
     const resolved = Config({
-      presets: { gpu: { access: ["rw /datasets", "dev /dev/nvidia0"] } },
+      presets: { gpu: { access: ["rw /datasets"] } },
     }) as unknown as { presets: { get: () => Record<string, unknown> } };
     expect(resolved.presets.get()).toEqual({
-      gpu: { access: ["rw /datasets", "dev /dev/nvidia0"] },
+      gpu: { access: ["rw /datasets"] },
     });
   });
 

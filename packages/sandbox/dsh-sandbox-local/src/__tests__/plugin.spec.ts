@@ -24,9 +24,15 @@ afterEach(async () => {
   await rm(root, { recursive: true, force: true });
 });
 
+interface FakeLineage {
+  readonly origin: "subagent";
+  readonly parentSession: string;
+}
+
 async function mount(
   config: Record<string, unknown> = {},
   presetOf: Record<string, string> = {},
+  lineage: Record<string, FakeLineage> = {},
 ): Promise<Context> {
   const ctx = new Context();
   contexts.push(ctx);
@@ -37,8 +43,22 @@ async function mount(
     overrideOf: () => undefined,
   } as never);
   // 权限预设是可选服务：替身只实现本包读的两件——按 id 找会话、按会话取当前预设。
+  // 子代理的会话头带上 `origin` / `parentSession`，继承按它走。
   const live = new Map(
-    Object.entries(presetOf).map(([id, preset]) => [id, { id: SessionId(id), preset }]),
+    Object.entries(presetOf).map(([id, preset]) => {
+      const link = lineage[id];
+      return [
+        id,
+        {
+          id: SessionId(id),
+          preset,
+          header: {
+            ...(link === undefined ? {} : { origin: link.origin }),
+            ...(link === undefined ? {} : { parentSession: SessionId(link.parentSession) }),
+          },
+        },
+      ];
+    }),
   );
   ctx.provide("sessions", { get: (id: SessionId) => live.get(id) } as never);
   ctx.provide("permissionPresets", {
@@ -57,17 +77,20 @@ describe("沙箱插件装配", () => {
 });
 
 describe("deny 规则", () => {
-  it("命中时在 resolve（读入口）拒绝，未命中的目标照常读写", async () => {
+  it("命中时在内容读取入口拒绝（resolve 不再做会话无关的裁决），未命中的目标照常读写", async () => {
     const ctx = await mount({ access: ["-- mise.*.toml", "-- secrets"] });
     await writeFile(join(workspace, "mise.local.toml"), "TOKEN=1");
     await writeFile(join(workspace, "notes.md"), "hi");
     await mkdir(join(workspace, "secrets"));
     await writeFile(join(workspace, "secrets", "token"), "s");
 
-    await expect(ctx.fs.resolve("mise.local.toml", { cwd: workspace })).rejects.toMatchObject({
+    // 解析入口拿不到会话，只做路径解析；拒绝落在真正读内容的那一步。
+    const denied = await ctx.fs.resolve("mise.local.toml", { cwd: workspace });
+    await expect(ctx.fs.readText(denied)).rejects.toMatchObject({
       code: "FS_SANDBOX_DENIED",
     });
-    await expect(ctx.fs.resolve("secrets/token", { cwd: workspace })).rejects.toMatchObject({
+    const deniedSecret = await ctx.fs.resolve("secrets/token", { cwd: workspace });
+    await expect(ctx.fs.readText(deniedSecret)).rejects.toMatchObject({
       code: "FS_SANDBOX_DENIED",
     });
 
@@ -101,13 +124,15 @@ describe("deny 规则", () => {
       diffBasisMaxBytes: volatile(10 * 1024 * 1024),
     } as never);
 
-    await expect(ctx.fs.resolve("notes.md", { cwd: workspace })).rejects.toMatchObject({
+    const denied = await ctx.fs.resolve("notes.md", { cwd: workspace });
+    await expect(ctx.fs.readText(denied)).rejects.toMatchObject({
       code: "FS_SANDBOX_DENIED",
     });
 
     entries = [];
 
-    await expect(ctx.fs.resolve("notes.md", { cwd: workspace })).resolves.toBeDefined();
+    const allowed = await ctx.fs.resolve("notes.md", { cwd: workspace });
+    expect(await ctx.fs.readText(allowed)).toBe("hi");
   });
 
   it("规则里的相对路径相对会话工作区解析，不跟着目标路径的 cwd 走", async () => {
@@ -117,8 +142,9 @@ describe("deny 规则", () => {
     await writeFile(join(workspace, "notes.md"), "root");
     await writeFile(join(sub, "notes.md"), "sub");
 
-    // 会话工作区根下的 notes.md 被拒。
-    await expect(ctx.fs.resolve("notes.md", { cwd: workspace })).rejects.toMatchObject({
+    // 会话工作区根下的 notes.md 被拒（读内容那一步）。
+    const denied = await ctx.fs.resolve("notes.md", { cwd: workspace });
+    await expect(ctx.fs.readText(denied)).rejects.toMatchObject({
       code: "FS_SANDBOX_DENIED",
     });
     // 子目录里的同名文件不在规则范围内：`cwd` 只是目标路径的解析基准，不是规则基准
@@ -245,6 +271,85 @@ describe("按权限预设的配置", () => {
     ).rejects.toMatchObject({ code: "FS_SANDBOX_DENIED" });
   });
 
+  it("预设用同路径的 rw 覆盖基线 --：writeText 放行，其它预设照旧拒，读入口仍拒", async () => {
+    const granted = join(root, "granted");
+    await mkdir(granted, { recursive: true });
+    await writeFile(join(granted, "secret.txt"), "s");
+    const ctx = await mount(
+      { access: [`-- ${granted}`], presets: { vault: { access: [`rw ${granted}`] } } },
+      { "s-vault": "vault", "s-other": "other" },
+    );
+    const target = (name: string) =>
+      ({ targetKey: join(granted, name), displayPath: join(granted, name) }) as FsTarget;
+
+    // 真实 write 工具先 resolve 再 writeText：解析入口不再裁决，写入口按会话预设判定。
+    const viaResolve = await ctx.fs.resolve(join(granted, "a.txt"));
+    await expect(
+      ctx.fs.writeText(viaResolve, "ok", undefined, undefined, policyOf("s-vault")),
+    ).resolves.toBeDefined();
+    await expect(
+      ctx.fs.writeText(target("b.txt"), "no", undefined, undefined, policyOf("s-other")),
+    ).rejects.toMatchObject({ code: "FS_SANDBOX_DENIED" });
+
+    // 读入口没有会话：基线拒绝仍在并集里——覆盖只对有会话的入口生效。
+    const read = await ctx.fs.resolve(join(granted, "secret.txt"));
+    await expect(ctx.fs.readText(read)).rejects.toMatchObject({ code: "FS_SANDBOX_DENIED" });
+  });
+
+  it("进程沙箱按会话预设覆盖基线：同路径的基线 -- 不再进 argv", async () => {
+    const ctx = await mount(
+      { access: ["-- /datasets"], presets: { gpu: { access: ["rw /datasets"] } } },
+      { "s-gpu": "gpu" },
+    );
+    const provider = ctx.sandbox as ConfigurableSandboxProvider;
+    provider.internals = { chain: ["seatbelt"], seatbeltExec: "/usr/bin/sandbox-exec" };
+
+    const gpu = await provider.confine(["bash", "-c", "echo hi"], policyOf("s-gpu"));
+    expect(gpu.argv[2]).toContain('(allow file-write* (subpath "/datasets"))');
+    expect(gpu.argv[2]).not.toContain('(deny file-read* file-write* (subpath "/datasets"))');
+
+    const other = await provider.confine(["bash", "-c", "echo hi"], policyOf("s-other"));
+    expect(other.argv[2]).toContain('(deny file-read* file-write* (subpath "/datasets"))');
+  });
+
+  it("子代理继承父会话的预设：父的覆盖对子生效，没有 lineage 的会话照旧", async () => {
+    const cache = join(root, "inherited-cache");
+    await mkdir(cache, { recursive: true });
+    const ctx = await mount(
+      { access: [`-- ${cache}`], presets: { gpu: { access: [`rw ${cache}`] } } },
+      { "s-parent": "gpu", "s-child": "custom", "s-other": "custom" },
+      { "s-child": { origin: "subagent", parentSession: "s-parent" } },
+    );
+    const target = (name: string) =>
+      ({ targetKey: join(cache, name), displayPath: join(cache, name) }) as FsTarget;
+
+    await expect(
+      ctx.fs.writeText(target("a.txt"), "ok", undefined, undefined, policyOf("s-child")),
+    ).resolves.toBeDefined();
+    await expect(
+      ctx.fs.writeText(target("b.txt"), "no", undefined, undefined, policyOf("s-other")),
+    ).rejects.toMatchObject({ code: "FS_SANDBOX_DENIED" });
+  });
+
+  it("父预设的收紧也继承：子代理不能绕过父的 -- 拒绝", async () => {
+    const privateDir = join(workspace, "private");
+    await mkdir(privateDir, { recursive: true });
+    const ctx = await mount(
+      { presets: { locked: { access: ["-- private"] } } },
+      { "s-parent": "locked", "s-child": "custom", "s-other": "custom" },
+      { "s-child": { origin: "subagent", parentSession: "s-parent" } },
+    );
+    const target = (name: string) =>
+      ({ targetKey: join(privateDir, name), displayPath: join(privateDir, name) }) as FsTarget;
+
+    await expect(
+      ctx.fs.writeText(target("a.txt"), "no", undefined, undefined, policyOf("s-child")),
+    ).rejects.toMatchObject({ code: "FS_SANDBOX_DENIED" });
+    await expect(
+      ctx.fs.writeText(target("b.txt"), "ok", undefined, undefined, policyOf("s-other")),
+    ).resolves.toBeDefined();
+  });
+
   it("读入口没有会话：预设附加的 -- 取并集，任一预设拒读就拒读", async () => {
     await writeFile(join(workspace, "notes.md"), "hi");
     await writeFile(join(workspace, "open.md"), "ok");
@@ -260,11 +365,8 @@ describe("按权限预设的配置", () => {
     expect(await ctx.fs.readText(open)).toBe("ok");
   });
 
-  it("进程沙箱按会话当前 preset 追加规则", async () => {
-    const ctx = await mount(
-      { presets: { gpu: { access: ["rw /datasets"] } } },
-      { "s-gpu": "gpu" },
-    );
+  it("进程沙箱按会话当前 preset 取规则", async () => {
+    const ctx = await mount({ presets: { gpu: { access: ["rw /datasets"] } } }, { "s-gpu": "gpu" });
     const provider = ctx.sandbox as ConfigurableSandboxProvider;
     provider.internals = { chain: ["seatbelt"], seatbeltExec: "/usr/bin/sandbox-exec" };
 
@@ -294,7 +396,8 @@ describe("按权限预设的配置", () => {
       presets: { gpu: { access: ["rw /datasets"] } },
     });
 
-    await expect(ctx.fs.resolve("notes.md", { cwd: workspace })).rejects.toMatchObject({
+    const target = await ctx.fs.resolve("notes.md", { cwd: workspace });
+    await expect(ctx.fs.readText(target)).rejects.toMatchObject({
       code: "FS_SANDBOX_DENIED",
     });
   });

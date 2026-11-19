@@ -70,8 +70,8 @@ export const Config: z<Config, ResolvedConfig> = z.object({
       z.object({
         access: z.union([z.array(z.string()), z.string()]).description(
           localized({
-            zh: "这个预设额外吃的规则（与顶层 `access` 同语法）。只加不减：它们叠加在顶层 `access` 之后。",
-            en: "Extra rules for this preset (same syntax as the top-level `access`). Additive only: they are layered after the top-level entries.",
+            zh: "这个预设自己的规则（与顶层 `access` 同语法）。同一个路径/模式会覆盖基线里的同名条目（可放开也可收紧）；没提到的条目照旧继承。",
+            en: "This preset's own rules (same syntax as the top-level `access`). An entry overrides the baseline entry with the same path/pattern (loosen or tighten); unmentioned baseline entries stay inherited.",
           }),
         ),
       }),
@@ -81,16 +81,18 @@ export const Config: z<Config, ResolvedConfig> = z.object({
     .description(
       localized({
         zh:
-          "按权限预设的追加规则，键是 `/permission <名>` 里的预设名（例如 `my-custom-preset`）。" +
-          "顶层 `access` 是部署基线、每个预设都吃；这里写的条目只对当前会话选中的那个预设生效，且只加不减" +
-          "（预设不能放松部署围栏）。改名 / 改值当场生效，不用重挂这一行；改预设表本身（`/permission` 认识哪些名字）" +
+          "按权限预设的规则，键是 `/permission <名>` 里的预设名（例如 `my-custom-preset`）。" +
+          "顶层 `access` 是部署基线、每个预设都吃；这里写的条目只对当前会话选中的那个预设生效，**同一个路径/模式的" +
+          "条目覆盖基线里的同名条目**（可放开也可收紧），其余基线照旧继承。子代理沿父会话继承预设。" +
+          "改名 / 改值当场生效，不用重挂这一行；改预设表本身（`/permission` 认识哪些名字）" +
           "归上游 `permission-presets` 那一行的 `presets`。",
         en:
-          "Additional rules per permission preset, keyed by the name used with `/permission <name>` (for example " +
+          "Rules per permission preset, keyed by the name used with `/permission <name>` (for example " +
           "`my-custom-preset`). The top-level `access` is the deployment baseline every preset eats; entries here apply " +
-          "only while a session is on that preset and are additive (a preset cannot relax the deployment fence). Edits " +
-          "take effect on the next rule compile without remounting; which names `/permission` knows stays owned by the " +
-          "upstream `permission-presets` row config.",
+          "only while a session is on that preset, and an entry with the same path/pattern overrides the baseline entry " +
+          "(loosen or tighten); the rest of the baseline stays inherited. Subagents inherit the parent session's preset. " +
+          "Edits take effect on the next rule compile without remounting; which names `/permission` knows stays owned by " +
+          "the upstream `permission-presets` row config.",
       }),
     ),
   runnerCommand: z

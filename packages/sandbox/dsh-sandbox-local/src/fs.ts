@@ -23,8 +23,9 @@ import {
 } from "./rules.ts";
 
 // 规则源按**会话当前预设**现场重算（`access` / `presets` 是 volatile 引用，页面改完下一次编译就是新规则）。
-// 读入口没有会话（上游 `ctx.fs.resolve` 只带 cwd）：解析入口只认部署基线，内容读取按所有来源的拒绝并集判定，
-// 所以预设声明的 `--` 在任何预设下都拒读——宁可多拒，不可静默放行。
+// 解析入口没有会话（上游 `ctx.fs.resolve` 只带 cwd），所以它只做路径解析、**不做拒绝裁决**——否则 write/edit
+// 工具在会话知道的写入口之前就被基线拒绝挡住了，预设覆盖也就无从生效。拒绝落在真正读内容的方法
+// （按所有来源的并集）与会话知道的写入口（按会话预设的合成规则）。
 export class ConfigurableFileSystem extends LocalFileSystem {
   static inject = ["sandboxPolicy"];
 
@@ -47,12 +48,8 @@ export class ConfigurableFileSystem extends LocalFileSystem {
     path: string,
     opts?: { cwd?: string; signal?: AbortSignal },
   ): Promise<FsTarget> {
-    const target = await super.resolve(path, opts);
-    // 部署基线（顶层 `access`）的拒绝仍在解析入口就拒：与替换前的语义一致。
-    // 规则里的相对路径相对**会话工作区**解析（`opts.cwd` 只是目标路径的解析基准，见包 README 的条目语法）：
-    // 读写两侧同一个基准，读被拒的文件才不会在写路径上被放行。
-    this.assertNotDenied(this.baselineRules(), target.targetKey, target.displayPath);
-    return target;
+    // 只解析；拒绝由内容读取（没有会话，取并集）与写入口（有会话，按预设）各自裁决。
+    return super.resolve(path, opts);
   }
 
   override async readText(target: FsTarget, signal?: AbortSignal): Promise<string> {
@@ -114,11 +111,6 @@ export class ConfigurableFileSystem extends LocalFileSystem {
     sandboxPolicy?: SandboxExecutionPolicy,
   ): Promise<FsEditOutcome> {
     return super.editText(await this.checkedTarget(target, sandboxPolicy), edit, expected, signal);
-  }
-
-  // 解析入口（没有会话）的规则：部署基线。
-  private baselineRules(): CompiledRules {
-    return this.rules.rulesFor(this.ctx.sandboxPolicy.resolve().workspaceRoot, undefined);
   }
 
   // 读入口（没有会话）的规则：所有来源的拒绝并集。

@@ -36,8 +36,9 @@ function warnAboutDegradedRules(ctx: Context, sources: readonly RuleSource[]): v
 }
 
 export function apply(ctx: Context, config: ResolvedConfig): void {
-  // 两层规则：顶层 `access` 是部署基线（每个预设都吃），`presets.<名>.access` 是那个预设的追加（只加不减）。
-  // 当前预设从 `ctx.permissionPresets.current(session)` 读——`/permission <名>` 选中的那个，自定义名同样成立。
+  // 两层规则：顶层 `access` 是部署基线（每个预设都吃），`presets.<名>.access` 按同名 rule key 覆盖基线、其余继承。
+  // 当前预设从 `ctx.permissionPresets.current(session)` 读——`/permission <名>` 选中的那个，自定义名同样成立；
+  // 子代理沿 `parentSession` 继承父会话的预设（见 presets.ts）。
   const catalog = new AccessCatalog(() => ({
     access: config.access.get(),
     presets: config.presets.get(),

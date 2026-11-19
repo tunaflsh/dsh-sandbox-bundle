@@ -17,9 +17,11 @@
       - "-- **/*.pem"
 ```
 
-**按权限预设的追加规则**：顶层 `access` 是部署基线（每个预设都吃），`presets.<预设名>.access` 只对
-`/permission <预设名>` 选中的会话生效，且只加不减（预设不能放松部署围栏）。预设名与选择归上游
-`permission-presets` 那一行——它的 `presets` 表里有的名字，`/permission` 才认识（自定义名同样成立）：
+**按权限预设的规则**：顶层 `access` 是部署基线（每个预设都吃），`presets.<预设名>.access` 只对
+`/permission <预设名>` 选中的会话生效。**同一个路径/模式（rule key）被预设重新声明时覆盖基线里的同名条目**
+——四类前缀算同一个 key，所以预设可以放开基线的 `--` / `r-`，也可以收紧基线的 `rw`；没被提到的条目照旧继承。
+子代理沿会话的 `parentSession` 继承父会话的预设（不经代理的默认预设，避免父会话的收紧在子代理上失效）。
+预设名与选择归上游 `permission-presets` 那一行——它的 `presets` 表里有的名字，`/permission` 才认识（自定义名同样成立）：
 
 ```yaml
 # patch 的 config 是整键替换（不是深合并）：要保留基线那三档，得在这里一并写出来。
@@ -33,14 +35,18 @@
       my-custom-preset: { sandbox: workspace-write, approval: ask, name: "我的预设" }
 - id: sandbox-local
   config:
-    access: ["-- **/*.pem"]
+    access: ["-- **/*.pem", "-- /srv/models"]
     presets:
       my-custom-preset:
-        access: ["rw {{ env.HOME }}/.cache/huggingface", "dev /dev/nvidia0"]
+        access:
+          - "rw /srv/models"                      # 覆盖基线的 --，只对这个预设生效
+          - "rw {{ env.HOME }}/.cache/huggingface"
 ```
 
-有会话的入口（子进程、`write` / `edit`）按该会话当前预设取规则；读入口（`read` / `ls` / `grep` 的内容读取）
-没有会话可判，取所有来源的拒绝并集——任一预设声明的 `--` 对所有预设的读取都生效。
+有会话的入口（子进程、`write` / `edit`）按该会话（或其父会话）当前预设取规则；读入口（`read` / `ls` /
+`grep` 的内容读取）没有会话可判，仍取所有来源的拒绝并集——覆盖只对有会话的入口生效，读入口宁可多拒
+（见[债务 读入口无法按权限预设精确判定](./.agents/debts/20261113-读入口无法按权限预设精确判定.md)）。
+覆盖只按 rule key 命中：具体 `rw` 不能放开 glob 基线（`rw` 必须是具体路径），要放开 glob 只能改基线。
 
 规则语法、命中优先级、平台表达能力、七个字段、两层规则与两条运行时快照的接管方式见
 [设计 可配置沙箱的规则面与平台降级](./.agents/designs/20260929-可配置沙箱的规则面与平台降级.md)。

@@ -1,9 +1,11 @@
-// 按权限预设的配置：顶层 `access` 是**部署基线**（每个预设都吃的下限），`presets.<name>.access` 是这个预设
-// **额外**吃的规则（只加不减，预设不能放松部署围栏）。读入口没有会话（上游 `ctx.fs.resolve` 不带 session），
-// 所以那段取所有来源的拒绝并集。
+// 按权限预设的配置：顶层 `access` 是**部署基线**（每个预设都吃的底子），`presets.<name>.access` 是这个预设
+// 自己的规则。**同一条路径/模式（rule key）被预设重新声明时，基线条目被替换**——所以预设可以放开基线拒绝，
+// 也可以收紧基线授权；没被预设提到的基线条目照旧继承。读入口没有会话（上游 `ctx.fs.resolve` 不带 session），
+// 所以那段仍取所有来源的拒绝并集，覆盖只对有会话的入口生效。
 
+import { SessionId } from "@deepseek-ai/dsh-session";
 import { describe, expect, it } from "vitest";
-import { AccessCatalog, RuleRuntime, sessionRuleSourceOf } from "../presets.ts";
+import { AccessCatalog, currentPresetOf, RuleRuntime, sessionRuleSourceOf } from "../presets.ts";
 import { isDenied, isReadOnly } from "../rules.ts";
 
 const WS = "/ws";
@@ -31,7 +33,7 @@ describe("AccessCatalog：一个预设的生效规则", () => {
     expect(catalog.sourceFor(undefined).deny).toEqual(["mise.*.toml"]);
   });
 
-  it("预设条目是**追加**：基线 + 这个预设自己的规则，四类都收", () => {
+  it("不同路径的条目叠加在基线之后，三类都收", () => {
     const catalog = catalogOf({
       access: ["rw /tmp", "r- /config", "-- **/*.pem"],
       presets: {
@@ -74,6 +76,85 @@ describe("AccessCatalog：一个预设的生效规则", () => {
     expect(catalog.sourceFor("gpu").allowWrite).toEqual(["/datasets"]);
     // SECRET_DIR 未设置：两层里这一条都跳过，其余条目照旧。
     expect(catalog.sourceFor("gpu").deny).toEqual(["**/*.pem"]);
+  });
+});
+
+describe("AccessCatalog：预设覆盖基线（同 rule key）", () => {
+  it("基线 `--` 可以被预设的 `rw` 放开（同一条路径），别的预设仍拒", () => {
+    const catalog = catalogOf({
+      access: ["-- /secrets"],
+      presets: { vault: { access: ["rw /secrets"] } },
+    });
+    expect(catalog.sourceFor("vault")).toEqual({
+      allowWrite: ["/secrets"],
+      readOnly: [],
+      deny: [],
+    });
+    expect(catalog.sourceFor("other").deny).toEqual(["/secrets"]);
+  });
+
+  it("基线 `r-` 可以被预设的 `rw` 放开", () => {
+    const catalog = catalogOf({
+      access: ["r- /config"],
+      presets: { admin: { access: ["rw /config"] } },
+    });
+    expect(catalog.sourceFor("admin")).toEqual({
+      allowWrite: ["/config"],
+      readOnly: [],
+      deny: [],
+    });
+  });
+
+  it("预设也可以收紧基线授权（`rw` → `--`）", () => {
+    const catalog = catalogOf({
+      access: ["rw /cache"],
+      presets: { locked: { access: ["-- /cache"] } },
+    });
+    expect(catalog.sourceFor("locked")).toEqual({
+      allowWrite: [],
+      readOnly: [],
+      deny: ["/cache"],
+    });
+    expect(catalog.sourceFor("open").allowWrite).toEqual(["/cache"]);
+  });
+
+  it("覆盖按 rule key：尾斜杠、重复斜杠与环境变量展开后相等即命中", () => {
+    const catalog = catalogOf(
+      {
+        access: ["-- {{ env.SECRETS }}/", "-- /dup//dir"],
+        presets: { vault: { access: ["rw /vault", "rw /dup/dir"] } },
+      },
+      { SECRETS: "/vault" },
+    );
+    const source = catalog.sourceFor("vault");
+    expect(source.deny).toEqual([]);
+    expect(source.allowWrite).toEqual(["/vault", "/dup/dir"]);
+  });
+
+  it("没被预设提到的基线条目照旧继承", () => {
+    const catalog = catalogOf({
+      access: ["-- /secrets", "-- **/*.pem", "rw /tmp"],
+      presets: { vault: { access: ["rw /secrets"] } },
+    });
+    expect(catalog.sourceFor("vault").deny).toEqual(["**/*.pem"]);
+    expect(catalog.sourceFor("vault").allowWrite).toEqual(["/tmp", "/secrets"]);
+  });
+
+  it("glob 基线拒绝不能被具体 `rw` 放开（`rw` 必须是具体路径）", () => {
+    const catalog = catalogOf({
+      access: ["-- **/*.pem"],
+      presets: { vault: { access: ["rw /certs/key.pem"] } },
+    });
+    expect(catalog.sourceFor("vault").deny).toEqual(["**/*.pem"]);
+    expect(catalog.sourceFor("vault").allowWrite).toEqual(["/certs/key.pem"]);
+  });
+
+  it("读入口仍取并集：被预设放开的基线拒绝照样拒读（没有会话可判）", () => {
+    const catalog = catalogOf({
+      access: ["-- /secrets"],
+      presets: { vault: { access: ["rw /secrets"] } },
+    });
+    expect(catalog.readSource().deny).toEqual(["/secrets"]);
   });
 });
 
@@ -125,14 +206,14 @@ describe("sessionRuleSourceOf：从会话读当前预设", () => {
       contextWith((session) => (session.id === "s-locked" ? "locked" : "custom")),
       catalog,
     );
-    expect(sourceOf({ id: "s-locked" } as never).deny).toEqual(["base", "secrets"]);
-    expect(sourceOf({ id: "s-open" } as never).deny).toEqual(["base"]);
+    expect(sourceOf({ id: "s-locked", header: {} } as never).deny).toEqual(["base", "secrets"]);
+    expect(sourceOf({ id: "s-open", header: {} } as never).deny).toEqual(["base"]);
   });
 
   it("permission-presets 缺席时回落到部署基线", () => {
     const catalog = catalogOf({ access: ["-- base"], presets: {} });
     const sourceOf = sessionRuleSourceOf(contextWith(undefined), catalog);
-    expect(sourceOf({ id: "s-any" } as never).deny).toEqual(["base"]);
+    expect(sourceOf({ id: "s-any", header: {} } as never).deny).toEqual(["base"]);
   });
 
   it("服务还没就绪（current 抛错）时回落到部署基线，不让工具调用跟着炸", () => {
@@ -143,7 +224,82 @@ describe("sessionRuleSourceOf：从会话读当前预设", () => {
       }),
       catalog,
     );
-    expect(sourceOf({ id: "s-early" } as never).deny).toEqual(["base"]);
+    expect(sourceOf({ id: "s-early", header: {} } as never).deny).toEqual(["base"]);
+  });
+});
+
+describe("subagent preset inheritance（子代理沿 parentSession 继承）", () => {
+  interface Row {
+    readonly preset: string;
+    readonly origin?: "subagent";
+    readonly parentSession?: string;
+  }
+
+  function contextWithLineage(rows: Record<string, Row>) {
+    const store = new Map(
+      Object.entries(rows).map(([id, row]) => [
+        id,
+        {
+          id: SessionId(id),
+          preset: row.preset,
+          header: {
+            ...(row.origin === undefined ? {} : { origin: row.origin }),
+            ...(row.parentSession === undefined
+              ? {}
+              : { parentSession: SessionId(row.parentSession) }),
+          },
+        },
+      ]),
+    );
+    return {
+      get: (name: string) => {
+        if (name === "sessions") return { get: (id: SessionId) => store.get(id) };
+        if (name === "permissionPresets") {
+          return { current: (session: { preset: string }) => session.preset };
+        }
+        return undefined;
+      },
+    } as never;
+  }
+
+  it("子代理继承父会话的预设", () => {
+    const ctx = contextWithLineage({
+      parent: { preset: "gpu" },
+      child: { preset: "custom", origin: "subagent", parentSession: "parent" },
+    });
+    expect(currentPresetOf(ctx, SessionId("child"))).toBe("gpu");
+  });
+
+  it("链式继承到根（孙代理也拿根会话的预设）", () => {
+    const ctx = contextWithLineage({
+      root: { preset: "locked" },
+      child: { preset: "custom", origin: "subagent", parentSession: "root" },
+      grandchild: { preset: "custom", origin: "subagent", parentSession: "child" },
+    });
+    expect(currentPresetOf(ctx, SessionId("grandchild"))).toBe("locked");
+  });
+
+  it("父会话不在 store 里时回落到子会话自己的预设", () => {
+    const ctx = contextWithLineage({
+      child: { preset: "custom", origin: "subagent", parentSession: "gone" },
+    });
+    expect(currentPresetOf(ctx, SessionId("child"))).toBe("custom");
+  });
+
+  it("普通 fork（origin 不是 subagent）不沿 parentSession 继承", () => {
+    const ctx = contextWithLineage({
+      source: { preset: "gpu" },
+      fork: { preset: "custom", parentSession: "source" },
+    });
+    expect(currentPresetOf(ctx, SessionId("fork"))).toBe("custom");
+  });
+
+  it("环状 lineage 不会无限递归", () => {
+    const ctx = contextWithLineage({
+      a: { preset: "a-preset", origin: "subagent", parentSession: "b" },
+      b: { preset: "b-preset", origin: "subagent", parentSession: "a" },
+    });
+    expect(currentPresetOf(ctx, SessionId("a"))).toBe("a-preset");
   });
 });
 

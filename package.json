@@ -1,0 +1,78 @@
+{
+  "name": "dsh-sandbox-local",
+  "version": "0.1.0",
+  "description": "Standalone DSH sandbox bundle: configurable access rules, permission-preset overrides, subagent inheritance and per-preset host PID namespace",
+  "type": "module",
+  "license": "MIT",
+  "files": [
+    "dist",
+    "cordis.patch.yml",
+    "README.md",
+    "capability"
+  ],
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.mts",
+      "default": "./dist/index.mjs"
+    },
+    "./capability": {
+      "types": "./capability/dist/index.d.mts",
+      "default": "./capability/dist/index.mjs"
+    },
+    "./rows": {
+      "types": "./capability/dist/rows.d.mts",
+      "default": "./capability/dist/rows.mjs"
+    },
+    "./client": {
+      "types": "./capability/dist/client.d.mts",
+      "import": "./capability/dist/client.mjs",
+      "default": "./capability/dist/client.cjs"
+    },
+    "./locale/*.json": "./capability/locale/*.json",
+    "./package.json": "./package.json",
+    "./cordis.patch.yml": "./cordis.patch.yml"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-slots"
+      ]
+    }
+  },
+  "engines": {
+    "dsh": ">= 0.2.2-rc.3 < 0.2.3 || >= 0.2.3-alpha.2 < 0.2.4"
+  },
+  "scripts": {
+    "prepare": "node scripts/prepare.mjs",
+    "build": "node scripts/prepare.mjs",
+    "test": "vitest run capability/src"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.2.0-alpha.1",
+    "@deepseek-ai/cosmokit": "1.10.0-alpha.1",
+    "@deepseek-ai/dsh-agent": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-agent-loop-testkit": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-locale": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-client-ui-slots": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-fs": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-fs-local": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-fs-sandbox": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-sandbox": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-sandbox-local": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-sandbox-policy": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-scope": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-session": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-system-prompt": "0.2.3-alpha.2",
+    "@deepseek-ai/dsh-user-approval": "0.2.3-alpha.2",
+    "@deepseek-ai/schemastery": "3.20.0-alpha.1",
+    "@types/node": "^26.6.6",
+    "tsdown": "^0.23.2",
+    "typescript": "7.0.2",
+    "vitest": "^5.0.0"
+  }
+}
